@@ -73,7 +73,8 @@ export function check(env: CoreEnv & UpstreamEnv, req: ProjectRequest, tier: Tie
 export async function execute(env: CoreEnv & UpstreamEnv, alias: string, req: Omit<ProjectRequest, 'project'>): Promise<unknown> {
   const [, project] = resolveProject(alias);
   const { provider, inner } = routePath(req.path);
-  const quota = await takeToken(env.RATE_LIMITER, project.keyBinding, provider.perMinute);
+  // O balde é da credencial real (o segredo guardado), não do binding: dois bindings podem apontar para a mesma key.
+  const quota = await takeToken(env.RATE_LIMITER, `${provider.id}:${project.secretName ?? project.keyBinding.toLowerCase()}`, provider.perMinute);
   if (!quota.ok) {
     throw new RequestError(`limite de ${provider.perMinute} chamadas/min ao ${provider.label} para esta key; tente em ${Math.ceil(quota.retryAfterMs / 1000)} s`);
   }

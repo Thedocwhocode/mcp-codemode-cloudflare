@@ -41,8 +41,9 @@ const CF_WRITE = [
   /^(post|put|patch) \/cf\/accounts\/\{account_id\}\/alerting\/v3\/(policies|destinations\/webhooks)(\/\{(policy_id|webhook_id)\})?$/,
   /^post \/cf\/accounts\/\{account_id\}\/alerting\/v3\/policies\/\{policy_id\}\/test$/,
 ];
-// Leituras que devolvem código-fonte de Worker (pode trazer segredo embutido).
-const CF_SENSITIVE_READ = /\/content(\/v2)?$/;
+// Leituras que devolvem código-fonte de Worker (pode trazer segredo embutido): o download direto do script
+// (GET …/workers/scripts/{script_name}) e as rotas /content.
+const CF_SENSITIVE_READ = /(\/workers\/scripts\/\{script_name\}|\/content(\/v2)?)$/;
 
 // ── Hostinger (/hostinger) ──────────────────────────────────────────────────────────────────────
 // O token da Hostinger tem o poder da conta inteira: toda escrita é destrutiva, salvo ligar o que está parado,

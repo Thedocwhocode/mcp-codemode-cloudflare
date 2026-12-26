@@ -5,15 +5,26 @@ import type { Project } from '../config/types';
 import type { Provider } from '../providers';
 import type { OpClass } from './classify';
 
+// Rotas da Cloudflare como /{account_or_zone}/{account_or_zone_id}/access/apps: o primeiro parâmetro é um
+// seletor ("accounts" ou "zones"), não um ID; ele diz contra qual lista o segundo é conferido.
+const SELECTOR_LIST: Record<string, 'account_id' | 'zone_id'> = { accounts: 'account_id', zones: 'zone_id' };
+
 export function scopeError(provider: Provider, project: Project, cls: OpClass, params: Record<string, string>): string | null {
   let scoped = false;
   for (const [name, value] of Object.entries(params)) {
     if (!provider.scopeParams.includes(name)) continue;
+    let list: string;
+    if (name === 'account_or_zone') {
+      if (!(value in SELECTOR_LIST)) return `account_or_zone=${value} inválido (use "accounts" ou "zones")`;
+      continue; // o seletor em si não é recurso; o ID que vem com ele é conferido abaixo
+    } else if (name === 'account_or_zone_id') {
+      const list_ = SELECTOR_LIST[params.account_or_zone ?? ''];
+      if (!list_) return `account_or_zone_id sem seletor válido ("accounts" ou "zones")`;
+      list = list_;
+    } else list = name;
     scoped = true;
-    const allowed = name.startsWith('account_or_zone')
-      ? [...(project.scope.account_id ?? []), ...(project.scope.zone_id ?? [])]
-      : (project.scope[name] ?? []);
-    if (!allowed.includes(value)) return `${name}=${value} está fora do escopo de "${project.alias}" (permitidos: ${allowed.join(', ') || 'nenhum'})`;
+    const allowed = project.scope[list] ?? [];
+    if (!allowed.includes(value)) return `${list}=${value} está fora do escopo de "${project.alias}" (permitidos: ${allowed.join(', ') || 'nenhum'})`;
   }
   // Escrita sem nenhum parâmetro de escopo num provedor cuja key não é limitada: não há como saber o alvo.
   if (cls !== 'read' && !provider.keyScoped && !scoped) {

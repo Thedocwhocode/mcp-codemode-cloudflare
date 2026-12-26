@@ -44,7 +44,7 @@ trap 'rm -rf "$TMP"' EXIT
 printf 'Authorization: Bearer %s\n' "$CF_TOKEN" > "$TMP/auth"
 unset CF_TOKEN
 
-cf() { curl -sS --fail-with-body -H @"$TMP/auth" -H 'content-type: application/json' "$@"; }
+cf() { curl -sS --fail-with-body --connect-timeout 10 --max-time 60 -H @"$TMP/auth" -H 'content-type: application/json' "$@"; }
 
 # Lista os segredos atuais do store (nome → id).
 cf "$API/accounts/$ACCOUNT_ID/secrets_store/stores/$STORE_ID/secrets?per_page=100" > "$TMP/list"
@@ -52,26 +52,42 @@ jq -e '.success == true' "$TMP/list" >/dev/null || { echo "Cloudflare recusou a 
 
 mapfile -t NAMES < <(jq -r '.projects[] | (.secretName // (.keyBinding | ascii_downcase))' "$CONFIG" | sort -u)
 changed=0
+failed=()
 for name in "${NAMES[@]}"; do
   id=$(jq -r --arg n "$name" '.result[] | select(.name == $n) | .id' "$TMP/list")
   if (( DRY_RUN )); then
     if [[ -n "$id" ]]; then echo "$name: atualizaria (valor não mostrado)"; else echo "$name: criaria (valor não mostrado)"; fi
     continue
   fi
-  if ! kv "$name" > "$TMP/value" 2>/dev/null; then
-    echo "$name: AUSENTE no OpenBao ($MOUNT/$PREFIX/$name); pulei" >&2
+  # Falha de leitura (ausente, sem permissão, OpenBao fora) não interrompe as outras keys, mas a saída
+  # final é erro: o segredo desse projeto não foi sincronizado. A mensagem do bao não traz valores.
+  if ! kv "$name" > "$TMP/value" 2> "$TMP/err"; then
+    echo "$name: NÃO sincronizado; falha ao ler $MOUNT/$PREFIX/$name: $(head -c 200 "$TMP/err" | tr '\n' ' ')" >&2
+    failed+=("$name")
     continue
   fi
   if [[ -n "$id" ]]; then
     jq -Rs '{value: ., scopes: ["workers"]}' < "$TMP/value" > "$TMP/body"
-    cf -X PATCH "$API/accounts/$ACCOUNT_ID/secrets_store/stores/$STORE_ID/secrets/$id" --data @"$TMP/body" > /dev/null
-    echo "$name: atualizado"
+    if cf -X PATCH "$API/accounts/$ACCOUNT_ID/secrets_store/stores/$STORE_ID/secrets/$id" --data @"$TMP/body" > /dev/null; then
+      echo "$name: atualizado"; changed=$((changed + 1))
+    else
+      echo "$name: NÃO sincronizado; a Cloudflare recusou a atualização" >&2
+      failed+=("$name")
+    fi
   else
     jq -Rs --arg n "$name" '[{name: $n, value: ., scopes: ["workers"], comment: "infra-cm (OpenBao)"}]' < "$TMP/value" > "$TMP/body"
-    cf -X POST "$API/accounts/$ACCOUNT_ID/secrets_store/stores/$STORE_ID/secrets" --data @"$TMP/body" > /dev/null
-    echo "$name: criado"
+    if cf -X POST "$API/accounts/$ACCOUNT_ID/secrets_store/stores/$STORE_ID/secrets" --data @"$TMP/body" > /dev/null; then
+      echo "$name: criado"; changed=$((changed + 1))
+    else
+      echo "$name: NÃO sincronizado; a Cloudflare recusou a criação" >&2
+      failed+=("$name")
+    fi
   fi
   : > "$TMP/value"; : > "$TMP/body"
-  changed=$((changed + 1))
 done
-(( DRY_RUN )) && echo "dry-run: nada foi gravado" || echo "sincronizados: $changed"
+if (( DRY_RUN )); then echo "dry-run: nada foi gravado"; exit 0; fi
+echo "sincronizados: $changed"
+if (( ${#failed[@]} )); then
+  echo "falharam ${#failed[@]}: ${failed[*]}" >&2
+  exit 1
+fi

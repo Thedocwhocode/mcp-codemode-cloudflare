@@ -46,7 +46,7 @@
  "GET /cf/accounts/{account_id}/tunnels": "read",
  "GET /cf/accounts/{account_id}/workers/scripts": "read",
  "GET /cf/accounts/{account_id}/workers/scripts-search": "read",
- "GET /cf/accounts/{account_id}/workers/scripts/{script_name}": "read",
+ "GET /cf/accounts/{account_id}/workers/scripts/{script_name}": "destructive",
  "GET /cf/accounts/{account_id}/workers/scripts/{script_name}/content/v2": "destructive",
  "GET /cf/accounts/{account_id}/workers/scripts/{script_name}/deployments": "read",
  "POST /cf/accounts/{account_id}/workers/scripts/{script_name}/deployments": "destructive",

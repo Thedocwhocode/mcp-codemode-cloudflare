@@ -13,8 +13,12 @@ const fail = (msg) => results.push(['fail', msg]);
 const has = (rel) => existsSync(join(root, rel));
 const read = (rel) => readFileSync(join(root, rel), 'utf8');
 
-// JSONC: drop // and /* */ comments outside strings, then trailing commas.
+// JSONC: drop // and /* */ comments and trailing commas, both only outside strings.
 function parseJsonc(text) {
+  return JSON.parse(stripTrailingCommas(stripComments(text)));
+}
+
+function stripComments(text) {
   let out = '';
   let inString = false;
   for (let i = 0; i < text.length; i++) {
@@ -35,7 +39,28 @@ function parseJsonc(text) {
       i++;
     } else out += c;
   }
-  return JSON.parse(out.replace(/,(\s*[}\]])/g, '$1'));
+  return out;
+}
+
+// Vírgula seguida (só com espaço no meio) de } ou ] sai; vírgula dentro de string fica.
+const CLOSER = /\s*[}\]]/y;
+function stripTrailingCommas(text) {
+  let out = '';
+  let inString = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (inString) {
+      out += c;
+      if (c === '\\') out += text[++i] ?? '';
+      else if (c === '"') inString = false;
+    } else if (c === '"') {
+      inString = true;
+      out += c;
+    } else if (c === ',' && ((CLOSER.lastIndex = i + 1), CLOSER.test(text))) {
+      // pula a vírgula final
+    } else out += c;
+  }
+  return out;
 }
 
 const PLACEHOLDER = /ID-D[AO]-|COLE-O|SEU-|YOUR|exemplo\.com|^0+$/i;
@@ -61,14 +86,16 @@ if (cfg) {
   const projects = Object.entries(cfg.projects ?? {});
   if (!projects.length) fail('infra.config.json has no projects');
   for (const [alias, p] of projects) {
-    const m = alias.match(/^(dokploy|cf|hostinger):[a-z0-9][a-z0-9-]*$/);
+    // Same limits as src/config/types.ts: up to 41 characters after the prefix.
+    const m = alias.match(/^(dokploy|cf|hostinger):[a-z0-9][a-z0-9-]{0,40}$/);
     if (!m) {
-      fail(`project "${alias}": alias must be "dokploy:name", "cf:name" or "hostinger:name"`);
+      fail(`project "${alias}": alias must be "dokploy:name", "cf:name" or "hostinger:name" (name: a-z, 0-9, -, up to 41 characters)`);
       continue;
     }
     const provider = m[1];
     if (!cfg.providers?.[provider]) fail(`project "${alias}": provider "${provider}" missing in providers`);
-    if (!/^[A-Z][A-Z0-9_]*$/.test(p.keyBinding ?? '')) fail(`project "${alias}": keyBinding must be UPPER_SNAKE_CASE`);
+    if (!/^[A-Z][A-Z0-9_]{0,63}$/.test(p.keyBinding ?? '')) fail(`project "${alias}": keyBinding must be UPPER_SNAKE_CASE, up to 64 characters`);
+    if (p.secretName !== undefined && !/^[a-z0-9_-]{1,64}$/.test(p.secretName)) fail(`project "${alias}": secretName must be a-z, 0-9, _ or -, up to 64 characters`);
     if (!['readonly', 'readwrite'].includes(p.mode)) fail(`project "${alias}": mode must be readonly or readwrite`);
     const scopeNames = SCOPE_PARAMS[provider];
     if (scopeNames) {
@@ -77,6 +104,14 @@ if (cfg) {
       if (!listed.length) warn(`project "${alias}": no scope (${scopeNames.join(', ')}); every call with those IDs will be refused`);
       for (const n of listed) if (scope[n].some((v) => PLACEHOLDER.test(v))) fail(`project "${alias}": scope.${n} still has a placeholder`);
     }
+  }
+  // One binding must point to one stored secret; otherwise one project would run with another project's key.
+  const secretOf = new Map();
+  for (const [alias, p] of projects) {
+    const secret = p.secretName ?? String(p.keyBinding ?? '').toLowerCase();
+    const prev = secretOf.get(p.keyBinding);
+    if (prev && prev.secret !== secret) fail(`keyBinding ${p.keyBinding} points to "${prev.secret}" (${prev.alias}) and "${secret}" (${alias}): use one binding per secret`);
+    else secretOf.set(p.keyBinding, { secret, alias });
   }
   ok(`projects: ${projects.map(([a, p]) => `${a} (${p.mode})`).join(', ')}`);
 

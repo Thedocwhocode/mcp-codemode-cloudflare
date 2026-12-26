@@ -91,7 +91,7 @@ A skill [`codemode-mcp-deploy`](skills/codemode-mcp-deploy/SKILL.md) conduz tudo
 ### 0. Pré-requisitos
 
 - Conta Cloudflare com **Workers Paid** e um domínio nela (para `mcp.seu-dominio.com`).
-- Node 20+ e `npx wrangler login`.
+- Node 22.18+ (os scripts validam a configuração com o mesmo esquema do Worker) e `npx wrangler login`.
 - Keys: Dokploy v0.32 (uma key com escopo por projeto e uma somente leitura), token Cloudflare (leitura; escrita
   só onde precisar) e token Hostinger.
 - Opcional, recomendado: **OpenBao** (ou Vault) para guardar as keys.

@@ -18,6 +18,16 @@ export interface ProjectRequest {
 
 export class RequestError extends Error {}
 
+/** Erro devolvido pela API do provedor: a mensagem pode conter texto da API, então a auditoria grava só o status. */
+export class UpstreamError extends RequestError {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+  }
+}
+
 export function resolveProject(alias: unknown): [string, Project] {
   const project = typeof alias === 'string' ? PROJECTS[alias] : undefined;
   if (!project) {
@@ -94,7 +104,7 @@ export async function callUpstream(
   if (res.status === 429) {
     const retry = res.headers.get('retry-after');
     await res.body?.cancel();
-    throw new RequestError(`${provider.label} limitou a taxa (429)${retry ? `; tente de novo em ${retry} s` : ''}. Não reenvie escritas`);
+    throw new UpstreamError(`${provider.label} limitou a taxa (429)${retry ? `; tente de novo em ${retry} s` : ''}. Não reenvie escritas`, 429);
   }
   const text = await readCapped(res);
   let data: unknown;
@@ -104,8 +114,12 @@ export async function callUpstream(
     data = undefined;
   }
   if (!res.ok) {
-    const detail = data === undefined ? text.slice(0, 300) : JSON.stringify(redact(data, provider.sensitiveFields)).slice(0, 500);
-    throw new RequestError(`${provider.label} ${res.status} em ${inner}: ${detail}`);
+    // Texto bruto (ou string JSON) é dado não confiável também no erro; objeto JSON passa pela redação.
+    const detail =
+      data === undefined || typeof data === 'string'
+        ? frameUntrusted(String(data ?? text).slice(0, 300))
+        : JSON.stringify(redact(data, provider.sensitiveFields)).slice(0, 500);
+    throw new UpstreamError(`${provider.label} ${res.status} em ${inner}: ${detail}`, res.status);
   }
   if (data === undefined) return frameUntrusted(text);
   // Logs do Dokploy chegam como string JSON: também são texto bruto.

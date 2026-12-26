@@ -47,15 +47,27 @@ const PROVIDERS = [
 ];
 
 // ── $ref: renomeia components com o prefixo do provedor e copia só o que é usado ─────────────────
+function renameRef(ref, prefix, found) {
+  const [, , kind, name] = ref.split('/');
+  found.add(`${kind}/${name}`);
+  return `#/components/${kind}/${prefix}_${name}`;
+}
+
 function rewriteRefs(node, prefix, found) {
   if (Array.isArray(node)) return node.map((n) => rewriteRefs(n, prefix, found));
   if (!node || typeof node !== 'object') return node;
   const out = {};
   for (const [k, v] of Object.entries(node)) {
     if (k === '$ref' && typeof v === 'string' && v.startsWith('#/components/')) {
-      const [, , kind, name] = v.split('/');
-      found.add(`${kind}/${name}`);
-      out.$ref = `#/components/${kind}/${prefix}_${name}`;
+      out.$ref = renameRef(v, prefix, found);
+    } else if (k === 'discriminator' && v && typeof v === 'object' && v.mapping) {
+      // mapping aponta para schemas por string, fora de $ref: renomeia e inclui os alvos também.
+      out.discriminator = {
+        ...v,
+        mapping: Object.fromEntries(
+          Object.entries(v.mapping).map(([key, ref]) => [key, typeof ref === 'string' && ref.startsWith('#/components/') ? renameRef(ref, prefix, found) : ref]),
+        ),
+      };
     } else if (k === 'example' || k === 'examples' || k === 'x-stainless-terraform-configurability') {
       // exemplos e metadados de geradores só ocupam espaço
     } else if (k === 'description' && typeof v === 'string') {
@@ -129,11 +141,12 @@ merged.info.description = Object.entries(sources)
   .join('; ');
 
 const json = JSON.stringify(merged);
-writeFileSync('spec/openapi.json', json);
-writeFileSync('spec/sources.json', `${JSON.stringify(sources, null, 2)}\n`);
+const bytes = Buffer.byteLength(json, 'utf8'); // bytes de verdade: descrições têm acentos e "…"
 console.log(sources);
-console.log(`spec/openapi.json: ${Object.keys(merged.paths).length} paths, ${json.length} bytes (máximo ${MAX_BYTES})`);
-if (json.length > MAX_BYTES) {
-  console.error('spec acima do limite: corte mais tags ou operações');
+console.log(`spec/openapi.json: ${Object.keys(merged.paths).length} paths, ${bytes} bytes (máximo ${MAX_BYTES})`);
+if (bytes > MAX_BYTES) {
+  console.error('spec acima do limite: corte mais tags ou operações (nada foi gravado)');
   process.exit(1);
 }
+writeFileSync('spec/openapi.json', json);
+writeFileSync('spec/sources.json', `${JSON.stringify(sources, null, 2)}\n`);

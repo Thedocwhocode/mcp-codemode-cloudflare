@@ -13,10 +13,15 @@ describe('escopo', () => {
     expect(scopeError(PROVIDERS.cf, cf, 'read', { zone_id: 'zone1' })).toBeNull();
     expect(scopeError(PROVIDERS.cf, cf, 'read', { zone_id: 'outra' })).toMatch(/zone_id=outra está fora do escopo de "cf:conta"/);
   });
-  it('Cloudflare: account_or_zone aceita conta ou zona do projeto', () => {
-    expect(scopeError(PROVIDERS.cf, cf, 'read', { account_or_zone_id: 'acc1' })).toBeNull();
-    expect(scopeError(PROVIDERS.cf, cf, 'read', { account_or_zone_id: 'zone1' })).toBeNull();
-    expect(scopeError(PROVIDERS.cf, cf, 'read', { account_or_zone_id: 'x' })).toMatch(/fora do escopo/);
+  it('Cloudflare: o seletor account_or_zone escolhe a lista; o ID é conferido nela', () => {
+    expect(scopeError(PROVIDERS.cf, cf, 'read', { account_or_zone: 'accounts', account_or_zone_id: 'acc1' })).toBeNull();
+    expect(scopeError(PROVIDERS.cf, cf, 'read', { account_or_zone: 'zones', account_or_zone_id: 'zone1' })).toBeNull();
+    expect(scopeError(PROVIDERS.cf, cf, 'read', { account_or_zone: 'zones', account_or_zone_id: 'zone9' })).toMatch(/zone_id=zone9 está fora/);
+    // ID de conta usado como zona (e vice-versa) não passa
+    expect(scopeError(PROVIDERS.cf, cf, 'read', { account_or_zone: 'zones', account_or_zone_id: 'acc1' })).toMatch(/fora do escopo/);
+    expect(scopeError(PROVIDERS.cf, cf, 'read', { account_or_zone: 'accounts', account_or_zone_id: 'zone1' })).toMatch(/fora do escopo/);
+    expect(scopeError(PROVIDERS.cf, cf, 'read', { account_or_zone: 'users', account_or_zone_id: 'acc1' })).toMatch(/inválido/);
+    expect(scopeError(PROVIDERS.cf, cf, 'read', { account_or_zone_id: 'acc1' })).toMatch(/sem seletor/);
   });
   it('Hostinger: VM e domínio conferidos', () => {
     expect(scopeError(PROVIDERS.hostinger, hostinger, 'destructive', { virtualMachineId: '101' })).toBeNull();
@@ -44,6 +49,8 @@ describe('recusas fixas', () => {
     ['DELETE', '/cf/zones/zone1', /remoção/],
     ['POST', '/cf/zones', /cobrança/],
     ['POST', '/cf/graphql', /GraphQL/],
+    ['POST', '/cf/accounts/acc1/cfd_tunnel/t1/management', /gestão do Tunnel/],
+    ['DELETE', '/cf/accounts/acc1', /conta/],
   ])('%s %s', (method, path, motivo) => expect(denyReason(method, path)).toMatch(motivo));
 
   it.each([
@@ -52,5 +59,7 @@ describe('recusas fixas', () => {
     ['POST', '/hostinger/api/vps/v1/virtual-machines/101/restart'],
     ['GET', '/hostinger/api/vps/v2/virtual-machines/101/metrics'],
     ['POST', '/dokploy/application.deploy'],
+    ['DELETE', '/cf/accounts/acc1/access/apps/app1'],
+    ['DELETE', '/cf/accounts/acc1/cfd_tunnel/t1'],
   ])('não recusa %s %s', (method, path) => expect(denyReason(method, path)).toBeNull());
 });

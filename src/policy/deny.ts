@@ -11,12 +11,13 @@ const RULES: { re: RegExp; motivo: string }[] = [
   // Cloudflare: tokens, segredos, cobrança, criação/remoção de zona e conta, GraphQL (escopo invisível no path).
   { re: /^[A-Z]+ \/cf\/(.*\/)?graphql/, motivo: 'GraphQL não tem escopo verificável' },
   { re: /^[A-Z]+ \/cf\/.*\/token$/, motivo: 'devolve credencial' },
+  { re: /^[A-Z]+ \/cf\/accounts\/[^/]+\/cfd_tunnel\/[^/]+\/management\/?$/, motivo: 'devolve token de gestão do Tunnel' },
   { re: /^[A-Z]+ \/cf\/.*\/secrets(\/|$|-bulk)/, motivo: 'segredos de Worker' },
   { re: /^(?!GET [^ ]*\/verify$)[A-Z]+ \/cf\/user\/tokens/, motivo: 'tokens de API' },
   { re: /^[A-Z]+ \/cf\/.*(rate_plan|subscription|billing)/, motivo: 'cobrança' },
   { re: /^POST \/cf\/zones\/?$/, motivo: 'criação de zona (cobrança)' },
   { re: /^(DELETE|PATCH) \/cf\/zones\/[^/]+\/?$/, motivo: 'remoção ou troca de plano da zona' },
-  { re: /^(POST \/cf\/accounts\/?$|DELETE \/cf\/accounts\/)/, motivo: 'criação/remoção de conta' },
+  { re: /^(POST \/cf\/accounts\/?$|DELETE \/cf\/accounts\/[^/]+\/?$)/, motivo: 'criação/remoção de conta' },
   { re: /^[A-Z]+ \/cf\/accounts\/[^/]+\/move$/, motivo: 'mover conta' },
 ];
 

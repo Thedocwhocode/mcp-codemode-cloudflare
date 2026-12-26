@@ -1,70 +1,127 @@
 // Migra uma instalação do dokploy-cm para o infra-cm: lê os arquivos ANTIGOS (projects.ts, api.ts e
 // wrangler.jsonc) de uma pasta de backup e gera o infra.config.json. Mantém o nome do Worker, para que o
 // deploy substitua o dokploy-cm no lugar (mesma rota, mesmos Durable Objects) em vez de criar um segundo.
-// Uso: node scripts/migrate-config.mjs <pasta-do-backup> [--force]
+// Nada é gravado se algum projeto não puder ser convertido: migração parcial perderia projetos em silêncio.
+// Uso: node scripts/migrate-config.mjs <pasta-do-backup> [--force]   (Node 22.18+: valida com src/config/types.ts)
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseJsonc } from './lib/jsonc.mjs';
 
-const [dir, flag] = process.argv.slice(2);
-if (!dir) {
-  console.error('uso: node scripts/migrate-config.mjs <pasta-com-projects.ts-api.ts-wrangler.jsonc> [--force]');
-  process.exit(2);
-}
-if (existsSync('infra.config.json') && flag !== '--force') {
-  console.error('infra.config.json já existe; use --force para sobrescrever');
+const fail = (msg) => {
+  console.error(msg);
   process.exit(1);
-}
-const read = (name) => {
-  const file = join(dir, name);
-  if (!existsSync(file)) {
-    console.error(`falta ${file}`);
-    process.exit(1);
+};
+
+/** Entradas `nome: { ... }` do objeto PROJECTS, em qualquer ordem de propriedades. */
+export function parseLegacyProjects(src) {
+  const start = src.search(/PROJECTS[^=]*=\s*\{/);
+  if (start === -1) throw new Error('não achei "PROJECTS = {" em projects.ts');
+  let i = src.indexOf('{', start) + 1;
+  const entries = [];
+  const errors = [];
+  while (i < src.length) {
+    const head = /^\s*(?:\/\/[^\n]*\n\s*)*(?:['"]?([A-Za-z0-9_-]+)['"]?\s*:\s*\{|\})/.exec(src.slice(i));
+    if (!head) {
+      errors.push(`trecho não reconhecido perto de: ${src.slice(i, i + 60).trim()}`);
+      break;
+    }
+    if (!head[1]) break; // fim do objeto PROJECTS
+    let depth = 1;
+    let j = i + head[0].length;
+    const bodyStart = j;
+    for (; j < src.length && depth; j++) {
+      if (src[j] === '{') depth++;
+      else if (src[j] === '}') depth--;
+    }
+    const body = src.slice(bodyStart, j - 1);
+    const field = (k) => new RegExp(`\\b${k}\\s*:\\s*(['"])((?:(?!\\1).)*)\\1`).exec(body)?.[2];
+    const entry = { alias: head[1], keyBinding: field('keyBinding'), mode: field('mode'), description: field('description') ?? '' };
+    if (!entry.keyBinding || !['readonly', 'readwrite'].includes(entry.mode)) {
+      errors.push(`projeto "${entry.alias}": keyBinding ou mode ausente/inválido`);
+    } else entries.push(entry);
+    i = j;
+    const comma = /^\s*,/.exec(src.slice(i));
+    if (comma) i += comma[0].length;
   }
-  return readFileSync(file, 'utf8');
-};
+  return { entries, errors };
+}
 
-const projectsSrc = read('projects.ts');
-const apiSrc = read('api.ts');
-const wrangler = parseJsonc(read('wrangler.jsonc'));
+/** Monta o infra.config.json a partir dos arquivos antigos. Devolve { config, errors }. */
+export function buildConfig({ projectsSrc, apiSrc, wrangler }) {
+  const { entries, errors } = parseLegacyProjects(projectsSrc);
+  const secretNames = Object.fromEntries((wrangler.secrets_store_secrets ?? []).map((s) => [s.binding, s.secret_name]));
+  const storeIds = [...new Set((wrangler.secrets_store_secrets ?? []).map((s) => s.store_id))];
+  const projects = {};
+  const origin = {};
+  for (const e of entries) {
+    const alias = `dokploy:${e.alias.toLowerCase().replace(/[^a-z0-9-]/g, '-')}`;
+    if (origin[alias]) {
+      errors.push(`"${origin[alias]}" e "${e.alias}" viram o mesmo alias "${alias}"; renomeie um deles no projects.ts do backup`);
+      continue;
+    }
+    origin[alias] = e.alias;
+    projects[alias] = {
+      keyBinding: e.keyBinding,
+      ...(secretNames[e.keyBinding] && { secretName: secretNames[e.keyBinding] }),
+      mode: e.mode,
+      description: e.description,
+    };
+  }
+  if (!entries.length && !errors.length) errors.push('nenhum projeto encontrado em projects.ts');
 
-const secretNames = Object.fromEntries((wrangler.secrets_store_secrets ?? []).map((s) => [s.binding, s.secret_name]));
-const storeIds = [...new Set((wrangler.secrets_store_secrets ?? []).map((s) => s.store_id))];
-const projects = {};
-const re = /^\s*['"]?([A-Za-z0-9_-]+)['"]?\s*:\s*\{\s*keyBinding:\s*['"]([A-Z0-9_]+)['"]\s*,\s*mode:\s*['"](readonly|readwrite)['"]\s*,\s*description:\s*['"]([^'"]*)['"]/gm;
-for (const m of projectsSrc.matchAll(re)) {
-  const [, alias, keyBinding, mode, description] = m;
-  const name = alias.toLowerCase().replace(/[^a-z0-9-]/g, '-');
-  projects[`dokploy:${name}`] = {
-    keyBinding,
-    ...(secretNames[keyBinding] && { secretName: secretNames[keyBinding] }),
-    mode,
-    description,
+  const baseUrl = apiSrc.match(/baseUrl:\s*['"]([^'"]+)['"]/)?.[1];
+  const vpc = (wrangler.vpc_services ?? []).find((v) => v.binding === 'UPSTREAM');
+  const route = (wrangler.routes ?? []).map((r) => r.pattern ?? r)[0];
+  const config = {
+    providers: { dokploy: { baseUrl, via: vpc ? 'vpc' : 'fetch' } },
+    projects,
+    deploy: {
+      workerName: wrangler.name,
+      ...(wrangler.account_id && { accountId: wrangler.account_id }),
+      route,
+      accessTeamDomain: wrangler.vars?.ACCESS_TEAM_DOMAIN,
+      accessAud: wrangler.vars?.ACCESS_AUD,
+      secretsStoreId: storeIds[0],
+      ...(vpc && { dokployVpcServiceId: vpc.service_id }),
+    },
   };
-}
-if (!Object.keys(projects).length) {
-  console.error('nenhum projeto encontrado em projects.ts');
-  process.exit(1);
+  return { config, errors, storeIds };
 }
 
-const baseUrl = apiSrc.match(/baseUrl:\s*['"]([^'"]+)['"]/)?.[1];
-const vpc = (wrangler.vpc_services ?? []).find((v) => v.binding === 'UPSTREAM');
-const route = (wrangler.routes ?? []).map((r) => r.pattern ?? r)[0];
+if (import.meta.url === `file://${process.argv[1]}`) {
+  const [dir, flag] = process.argv.slice(2);
+  if (!dir) {
+    console.error('uso: node scripts/migrate-config.mjs <pasta-com-projects.ts-api.ts-wrangler.jsonc> [--force]');
+    process.exit(2);
+  }
+  if (existsSync('infra.config.json') && flag !== '--force') fail('infra.config.json já existe; use --force para sobrescrever');
+  const read = (name) => {
+    const file = join(dir, name);
+    if (!existsSync(file)) fail(`falta ${file}`);
+    return readFileSync(file, 'utf8');
+  };
+  const { config, errors, storeIds } = buildConfig({
+    projectsSrc: read('projects.ts'),
+    apiSrc: read('api.ts'),
+    wrangler: parseJsonc(read('wrangler.jsonc')),
+  });
 
-const config = {
-  providers: { dokploy: { baseUrl, via: vpc ? 'vpc' : 'fetch' } },
-  projects,
-  deploy: {
-    workerName: wrangler.name,
-    route,
-    accessTeamDomain: wrangler.vars?.ACCESS_TEAM_DOMAIN,
-    accessAud: wrangler.vars?.ACCESS_AUD,
-    secretsStoreId: storeIds[0],
-    ...(vpc && { dokployVpcServiceId: vpc.service_id }),
-  },
-};
-writeFileSync('infra.config.json', `${JSON.stringify(config, null, 2)}\n`);
-console.log(`infra.config.json: ${Object.keys(projects).length} projetos (${Object.keys(projects).join(', ')})`);
-console.log(`Worker "${wrangler.name}" mantido: o deploy substitui o dokploy-cm no mesmo lugar.`);
-if (storeIds.length > 1) console.warn(`atenção: ${storeIds.length} Secrets Stores diferentes; usei ${storeIds[0]}`);
-console.log('Próximo: adicione os projetos cf:* e hostinger:* (veja infra.config.example.json) e rode npm run config:render');
+  // Mesmo esquema que o Worker aplica ao subir: se passar aqui, o Worker aceita.
+  let schema;
+  try {
+    ({ configSchema: schema } = await import('../src/config/types.ts'));
+  } catch {
+    fail('não consegui carregar src/config/types.ts: use Node 22.18 ou mais novo');
+  }
+  const parsed = schema.safeParse(config);
+  if (!parsed.success) for (const issue of parsed.error.issues) errors.push(`${issue.path.join('.') || '(raiz)'}: ${issue.message}`);
+  if (errors.length) fail(`migração NÃO gravada; corrija no backup e rode de novo:\n- ${errors.join('\n- ')}`);
+
+  writeFileSync('infra.config.json', `${JSON.stringify(config, null, 2)}\n`);
+  const names = Object.keys(config.projects);
+  console.log(`infra.config.json: ${names.length} projetos (${names.join(', ')})`);
+  console.log(`Worker "${config.deploy.workerName}" mantido: o deploy substitui o dokploy-cm no mesmo lugar.`);
+  if (!config.deploy.accountId) console.warn('atenção: o wrangler.jsonc antigo não tinha account_id; preencha deploy.accountId (o openbao-sync precisa dele)');
+  if (storeIds.length > 1) console.warn(`atenção: ${storeIds.length} Secrets Stores diferentes; usei ${storeIds[0]}`);
+  console.log('Próximo: adicione os projetos cf:* e hostinger:* (veja infra.config.example.json) e rode npm run config:render');
+}

@@ -2,7 +2,7 @@
 name: codemode-mcp-deploy
 description: Set up, migrate and deploy infra-cm, the open-source remote Code Mode MCP server (search, execute, execute_write, approve) on a Cloudflare Worker behind Cloudflare Access that puts Dokploy, the Cloudflare API and Hostinger VPS/DNS behind one policy, with per-project keys synced from OpenBao to the Secrets Store, scope checks, fixed refusals and approval for destructive calls. Use when the user wants to install infra-cm, migrate an older dokploy-cm / mcp-codemode-cloudflare deployment, add a Dokploy, Cloudflare or Hostinger project, or configure, check or deploy this repository.
 license: MIT
-compatibility: Needs Node 20+, the wrangler CLI logged in to a Cloudflare account on the Workers Paid plan, and a domain on Cloudflare. For key sync, an OpenBao (or Vault) instance with the bao CLI, jq and curl. Works best in a shell-capable agent with the repository checked out.
+compatibility: Needs Node 22.18+, the wrangler CLI logged in to a Cloudflare account on the Workers Paid plan, and a domain on Cloudflare. For key sync, an OpenBao (or Vault) instance with the bao CLI, jq and curl. Works best in a shell-capable agent with the repository checked out.
 metadata:
   version: "2.0.0"
   source: https://github.com/Thedocwhocode/mcp-codemode-cloudflare

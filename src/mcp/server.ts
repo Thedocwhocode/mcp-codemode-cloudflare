@@ -8,7 +8,7 @@ import rawSpec from '../../spec/openapi.json';
 import { publicProjects } from '../config/load';
 import { check, execute, type CoreEnv, type Tier } from '../core/request';
 import { consumeApproval, summarize } from '../policy/approvals';
-import { RequestError, LIMITS, type ProjectRequest, type UpstreamEnv } from '../upstream/client';
+import { RequestError, UpstreamError, LIMITS, type ProjectRequest, type UpstreamEnv } from '../upstream/client';
 import { routePath } from '../providers';
 import { redact } from '../upstream/client';
 import { sandboxCode } from './sandbox';
@@ -60,6 +60,13 @@ export function audit(entry: {
   console.log(JSON.stringify({ audit: 'infra-cm', ts: new Date().toISOString(), ...entry }));
 }
 
+/** Resultado de uma falha para a auditoria. Erro da API vira só "upstream_<status>": o texto dela nunca vai ao log. */
+export function outcome(e: unknown): { status: 'recusado' | 'erro'; motivo: string } {
+  if (e instanceof UpstreamError) return { status: 'erro', motivo: `upstream_${e.status}` };
+  if (e instanceof RequestError) return { status: 'recusado', motivo: e.message.slice(0, 200) };
+  return { status: 'erro', motivo: 'falha' };
+}
+
 export function mcpServer(env: McpEnv, user: string): McpServer {
   const server = new McpServer({ name: 'infra-cm', version: '2.0.0' }, { instructions: INSTRUCTIONS });
   const executor = new DynamicWorkerExecutor({ loader: env.LOADER, globalOutbound: null, timeout: 60_000 });
@@ -83,8 +90,7 @@ export function mcpServer(env: McpEnv, user: string): McpServer {
         audit({ user, tool, execute: executeId, project: checked.alias, op, cls: checked.cls, status: pending ? 'aprovacao_pendente' : 'ok', ms: Date.now() - t0 });
         return out;
       } catch (e) {
-        const refused = e instanceof RequestError;
-        audit({ user, tool, execute: executeId, project: req?.project, op, status: refused ? 'recusado' : 'erro', motivo: refused ? e.message.slice(0, 200) : 'falha', ms: Date.now() - t0 });
+        audit({ user, tool, execute: executeId, project: req?.project, op, ...outcome(e), ms: Date.now() - t0 });
         throw e;
       }
     };
@@ -155,8 +161,7 @@ Mostre o plano ao usuário; só ele decide chamar "approve".\n${REQUEST_HELP}`,
         const { provider } = routePath(plan.path);
         return text(responseText({ executado: redact(summarize(plan), provider.sensitiveFields), result }));
       } catch (e) {
-        const refused = e instanceof RequestError;
-        audit({ user, tool: 'approve', project: plan.project, op, status: refused ? 'recusado' : 'erro', motivo: refused ? e.message.slice(0, 200) : 'falha', ms: Date.now() - t0 });
+        audit({ user, tool: 'approve', project: plan.project, op, ...outcome(e), ms: Date.now() - t0 });
         return text(e instanceof Error ? e.message : 'falha', true);
       }
     },

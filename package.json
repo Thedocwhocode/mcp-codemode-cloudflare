@@ -2,6 +2,9 @@
   "name": "infra-cm",
   "version": "1.0.0",
   "description": "infra-cm: Dokploy, Cloudflare e Hostinger atrás de um MCP em Code Mode (search + execute) na Cloudflare, com política única",
+  "engines": {
+    "node": ">=22.18"
+  },
   "scripts": {
     "test": "vitest run",
     "typecheck": "tsc --noEmit",

@@ -15,7 +15,8 @@ Only a slice of the Cloudflare API is in the spec: accounts, zones (read), DNS r
 | Tunnels and their status | `GET /cf/accounts/{account_id}/cfd_tunnel` | read |
 | Connections of one tunnel | `GET /cf/accounts/{account_id}/cfd_tunnel/{tunnel_id}/connections` | read |
 | Access applications | `GET /cf/accounts/{account_id}/access/apps` | read |
-| Notification policies and webhooks | `GET/POST/PUT /cf/accounts/{account_id}/alerting/v3/policies…` | read / write |
+| Notification policies | `GET/POST/PUT /cf/accounts/{account_id}/alerting/v3/policies…` | read / write |
+| Notification webhooks (destinations) | `GET/POST/PUT /cf/accounts/{account_id}/alerting/v3/destinations/webhooks…` | read / write |
 | Worker scripts and deployments | `GET /cf/accounts/{account_id}/workers/scripts…` | read |
 
 - Responses use the Cloudflare envelope: `{ success, errors, result, result_info }`. Read `result`.
@@ -30,7 +31,7 @@ Only VPS and DNS. The Hostinger token has the power of the whole account, so the
 |---|---|---|
 | List VPS | `GET /hostinger/api/vps/v1/virtual-machines` | read |
 | One VPS (state, IPs, plan) | `GET /hostinger/api/vps/v1/virtual-machines/{virtualMachineId}` | read |
-| Metrics (CPU incl. throttling, memory, disk, bandwidth, uptime) | `GET /hostinger/api/vps/v2/virtual-machines/{virtualMachineId}/metrics?period=daily` | read |
+| Metrics (CPU incl. throttling, memory, disk, bandwidth, uptime) | `GET /hostinger/api/vps/v2/virtual-machines/{virtualMachineId}/metrics` with `query: { period: "daily" }` | read |
 | What caused a CPU limit | `GET /hostinger/api/vps/v1/virtual-machines/{virtualMachineId}/cpu-usage-processes` | read |
 | Action history and progress | `GET /hostinger/api/vps/v1/virtual-machines/{virtualMachineId}/actions` | read |
 | Start a stopped VPS | `POST …/virtual-machines/{virtualMachineId}/start` | write |
