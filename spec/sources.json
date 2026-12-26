@@ -1,0 +1,20 @@
+{
+  "dokploy": {
+    "file": "spec/sources/dokploy.trimmed.json",
+    "version": "v0.30.10",
+    "sha256": "3b65fcd2e604696e",
+    "operations": 604
+  },
+  "cf": {
+    "file": "spec/raw/cloudflare.json",
+    "version": "4.0.0",
+    "sha256": "d19ec3eff668fee7",
+    "operations": 93
+  },
+  "hostinger": {
+    "file": "spec/raw/hostinger.json",
+    "version": "11.1.1",
+    "sha256": "9b7ec86b2df29b0a",
+    "operations": 57
+  }
+}
