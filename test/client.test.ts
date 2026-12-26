@@ -44,6 +44,11 @@ describe('resolveProject', () => {
   it('resolve alias com provedor', () => expect(resolveProject('dokploy:exemplo')[1]).toMatchObject({ provider: 'dokploy', mode: 'readwrite' }));
   it('alias antigo sem provedor não existe mais', () => expect(() => resolveProject('exemplo')).toThrow(/Válidos: .*dokploy:exemplo/));
   it('exige project', () => expect(() => resolveProject(undefined)).toThrow(/"project" inválido/));
+  it('não acha nada herdado do protótipo', () => {
+    for (const a of ['constructor', '__proto__', 'toString', 'hasOwnProperty']) {
+      expect(() => resolveProject(a)).toThrow(/"project" inválido/);
+    }
+  });
 });
 
 describe('redact', () => {

@@ -29,7 +29,8 @@ export class UpstreamError extends RequestError {
 }
 
 export function resolveProject(alias: unknown): [string, Project] {
-  const project = typeof alias === 'string' ? PROJECTS[alias] : undefined;
+  // Object.hasOwn: um alias como "constructor" ou "__proto__" não pode achar algo herdado do protótipo.
+  const project = typeof alias === 'string' && Object.hasOwn(PROJECTS, alias) ? PROJECTS[alias] : undefined;
   if (!project) {
     throw new RequestError(`"project" inválido: ${JSON.stringify(alias)}. Válidos: ${Object.keys(PROJECTS).join(', ')}`);
   }

@@ -22,6 +22,11 @@ describe('escopo', () => {
     expect(scopeError(PROVIDERS.cf, cf, 'read', { account_or_zone: 'accounts', account_or_zone_id: 'zone1' })).toMatch(/fora do escopo/);
     expect(scopeError(PROVIDERS.cf, cf, 'read', { account_or_zone: 'users', account_or_zone_id: 'acc1' })).toMatch(/inválido/);
     expect(scopeError(PROVIDERS.cf, cf, 'read', { account_or_zone_id: 'acc1' })).toMatch(/sem seletor/);
+    // propriedades herdadas de Object não podem passar por seletor
+    for (const sel of ['constructor', '__proto__', 'toString']) {
+      expect(scopeError(PROVIDERS.cf, cf, 'read', { account_or_zone: sel })).toMatch(/inválido/);
+      expect(scopeError(PROVIDERS.cf, cf, 'read', { account_or_zone: sel, account_or_zone_id: 'acc1' })).toMatch(/inválido/);
+    }
   });
   it('Hostinger: VM e domínio conferidos', () => {
     expect(scopeError(PROVIDERS.hostinger, hostinger, 'destructive', { virtualMachineId: '101' })).toBeNull();

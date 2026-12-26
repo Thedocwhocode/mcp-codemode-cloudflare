@@ -28,6 +28,19 @@ describe('parseJsonc', () => {
 });
 
 describe('migração do dokploy-cm', () => {
+  it('chaves dentro de strings e comentários não fecham o objeto antes da hora', () => {
+    const projectsSrc = `export const PROJECTS: Record<string, Project> = {
+      app: { keyBinding: 'KEY_APP', mode: 'readwrite', description: 'App } }' },
+      // } comentário com chave
+      /* { outro comentário } */
+      leitura: { keyBinding: "KEY_LEITURA", mode: 'readonly', description: "x { \\" }", nota: \`a } b\` },
+    };`;
+    const { config, errors } = buildConfig({ projectsSrc, apiSrc, wrangler });
+    expect(errors).toEqual([]);
+    expect(Object.keys(config.projects)).toEqual(['dokploy:app', 'dokploy:leitura']);
+    expect(config.projects['dokploy:app'].description).toBe('App } }');
+  });
+
   it('lê projetos em qualquer ordem de propriedades e leva o account_id', () => {
     const projectsSrc = `export const PROJECTS: Record<string, Project> = {
       app: { mode: 'readwrite', keyBinding: 'KEY_APP', description: 'App' },

@@ -12,6 +12,26 @@ const fail = (msg) => {
   process.exit(1);
 };
 
+/** Se `i` abre uma string ('…', "…", `…`) ou um comentário, devolve o índice do último caractere dele; senão, `i`.
+ *  Assim a contagem de chaves não confunde `description: 'App } }'` ou `// }` com o fim do objeto. */
+function skipLiteral(src, i) {
+  const c = src[i];
+  if (c === "'" || c === '"' || c === '`') {
+    let k = i + 1;
+    while (k < src.length && src[k] !== c) k += src[k] === '\\' ? 2 : 1;
+    return Math.min(k, src.length - 1);
+  }
+  if (c === '/' && src[i + 1] === '/') {
+    const end = src.indexOf('\n', i);
+    return end === -1 ? src.length - 1 : end;
+  }
+  if (c === '/' && src[i + 1] === '*') {
+    const end = src.indexOf('*/', i + 2);
+    return end === -1 ? src.length - 1 : end + 1;
+  }
+  return i;
+}
+
 /** Entradas `nome: { ... }` do objeto PROJECTS, em qualquer ordem de propriedades. */
 export function parseLegacyProjects(src) {
   const start = src.search(/PROJECTS[^=]*=\s*\{/);
@@ -20,7 +40,7 @@ export function parseLegacyProjects(src) {
   const entries = [];
   const errors = [];
   while (i < src.length) {
-    const head = /^\s*(?:\/\/[^\n]*\n\s*)*(?:['"]?([A-Za-z0-9_-]+)['"]?\s*:\s*\{|\})/.exec(src.slice(i));
+    const head = /^\s*(?:(?:\/\/[^\n]*\n|\/\*[\s\S]*?\*\/)\s*)*(?:['"]?([A-Za-z0-9_-]+)['"]?\s*:\s*\{|\})/.exec(src.slice(i));
     if (!head) {
       errors.push(`trecho não reconhecido perto de: ${src.slice(i, i + 60).trim()}`);
       break;
@@ -30,6 +50,7 @@ export function parseLegacyProjects(src) {
     let j = i + head[0].length;
     const bodyStart = j;
     for (; j < src.length && depth; j++) {
+      j = skipLiteral(src, j);
       if (src[j] === '{') depth++;
       else if (src[j] === '}') depth--;
     }
