@@ -9,7 +9,10 @@ export interface AccessEnv {
 
 const jwksCache = new Map<string, ReturnType<typeof createRemoteJWKSet>>();
 
-/** Devolve o e-mail autenticado, ou null se o JWT faltar, for inválido ou o Access não estiver configurado. */
+/**
+ * Devolve quem chamou: o e-mail (pessoa) ou "service:<client id>" (service token do Access, que não tem e-mail).
+ * null se o JWT faltar, for inválido ou o Access não estiver configurado.
+ */
 export async function accessIdentity(request: Request, env: AccessEnv): Promise<string | null> {
   const token = request.headers.get('cf-access-jwt-assertion');
   if (!token || !env.ACCESS_TEAM_DOMAIN || !env.ACCESS_AUD) return null;
@@ -18,7 +21,9 @@ export async function accessIdentity(request: Request, env: AccessEnv): Promise<
   if (!jwks) jwksCache.set(issuer, (jwks = createRemoteJWKSet(new URL(`${issuer}/cdn-cgi/access/certs`))));
   try {
     const { payload } = await jwtVerify(token, jwks, { issuer, audience: env.ACCESS_AUD });
-    return typeof payload.email === 'string' ? payload.email : String(payload.sub ?? 'desconhecido');
+    if (typeof payload.email === 'string' && payload.email) return payload.email;
+    if (typeof payload.common_name === 'string' && payload.common_name) return `service:${payload.common_name}`;
+    return null;
   } catch {
     return null;
   }

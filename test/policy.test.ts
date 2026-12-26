@@ -4,21 +4,21 @@ import { classify, compilePolicy, decide } from '../src/policy/classify';
 
 describe('classify', () => {
   it.each([
-    ['GET', '/project.all', 'read'],
-    ['POST', '/application.deploy', 'write'],
-    ['POST', '/application.delete', 'destructive'],
-    ['POST', '/application.stop', 'destructive'],
-    ['POST', '/application.saveEnvironment', 'destructive'],
-    ['POST', '/schedule.runManually', 'destructive'],
-    ['POST', '/settings.cleanAll', 'destructive'],
-    ['POST', '/user.createApiKey', 'destructive'],
-    ['GET', '/docker.readContainerFile', 'destructive'],
+    ['GET', '/dokploy/project.all', 'read'],
+    ['POST', '/dokploy/application.deploy', 'write'],
+    ['POST', '/dokploy/application.delete', 'destructive'],
+    ['POST', '/dokploy/application.stop', 'destructive'],
+    ['POST', '/dokploy/application.saveEnvironment', 'destructive'],
+    ['POST', '/dokploy/schedule.runManually', 'destructive'],
+    ['POST', '/dokploy/settings.cleanAll', 'destructive'],
+    ['POST', '/dokploy/user.createApiKey', 'destructive'],
+    ['GET', '/dokploy/docker.readContainerFile', 'destructive'],
   ])('%s %s → %s', (method, path, cls) => expect(classify(method, path)).toBe(cls));
 
-  it('fora da tabela é destructive', () => expect(classify('GET', '/inventado.qualquer')).toBe('destructive'));
+  it('fora da tabela é destructive', () => expect(classify('GET', '/dokploy/inventado.qualquer')).toBe('destructive'));
   it('método trocado é destructive', () => {
-    expect(classify('POST', '/project.all')).toBe('destructive');
-    expect(classify('GET', '/application.deploy')).toBe('destructive');
+    expect(classify('POST', '/dokploy/project.all')).toBe('destructive');
+    expect(classify('GET', '/dokploy/application.deploy')).toBe('destructive');
   });
 });
 
@@ -32,10 +32,14 @@ describe('decide', () => {
     expect(decide('readwrite', 'write')).toBe('allow');
     expect(decide('readwrite', 'destructive')).toBe('approval');
   });
+  it('billable nunca passa, em nenhum modo', () => {
+    expect(decide('readwrite', 'billable')).toBe('deny');
+    expect(decide('readonly', 'billable')).toBe('deny');
+  });
 });
 
 describe('compilePolicy (REST)', () => {
-  const rest = compilePolicy({
+  const restMatch = compilePolicy({
     'GET /apps': 'read',
     'POST /apps': 'write',
     'GET /apps/search': 'read',
@@ -46,6 +50,7 @@ describe('compilePolicy (REST)', () => {
     'POST /apps/{id}/{action}': 'destructive',
     'POST /apps/{id}/sneaky': 'read',
   });
+  const rest = (m: string, p: string) => restMatch(m, p).cls;
 
   it.each([
     ['GET', '/apps', 'read'],
@@ -70,14 +75,14 @@ describe('compilePolicy (REST)', () => {
   it('"read" fora de GET/HEAD vira destructive', () => expect(rest('POST', '/apps/42/sneaky')).toBe('destructive'));
   it('template mais específico vence o genérico', () => {
     const t = compilePolicy({ 'GET /apps/{id}/{section}': 'read', 'GET /apps/{id}/keys': 'destructive' });
-    expect(t('GET', '/apps/42/keys')).toBe('destructive');
-    expect(t('GET', '/apps/42/logs')).toBe('read');
+    expect(t('GET', '/apps/42/keys').cls).toBe('destructive');
+    expect(t('GET', '/apps/42/logs')).toEqual({ cls: 'read', template: '/apps/{id}/{section}', params: { id: '42', section: 'logs' } });
   });
   it('empate entre templates fica com a classe mais restritiva', () => {
     const t = compilePolicy({ 'GET /apps/{id}/keys': 'destructive', 'GET /{kind}/42/keys': 'read' });
-    expect(t('GET', '/apps/42/keys')).toBe('destructive');
+    expect(t('GET', '/apps/42/keys').cls).toBe('destructive');
     const u = compilePolicy({ 'GET /{kind}/42/keys': 'read', 'GET /apps/{id}/keys': 'write' });
-    expect(u('GET', '/apps/42/keys')).toBe('write');
+    expect(u('GET', '/apps/42/keys').cls).toBe('write');
   });
   it('chave fora do formato "MÉTODO /path" quebra no carregamento', () => {
     expect(() => compilePolicy({ '/apps': 'read' })).toThrow(/chave de política inválida/);
@@ -97,8 +102,8 @@ describe('regras do gerador (scripts/policy-rules.mjs)', () => {
     ['/projects/{id}/api-keys', 'post', 'destructive'],
     ['/projects/{id}/secrets', 'get', 'destructive'],
     ['/apps/{id}/env', 'get', 'destructive'],
-    ['/application.deploy', 'post', 'write'],
-    ['/application.delete', 'post', 'destructive'],
-    ['/docker.readContainerFile', 'get', 'destructive'],
+    ['/dokploy/application.deploy', 'post', 'write'],
+    ['/dokploy/application.delete', 'post', 'destructive'],
+    ['/dokploy/docker.readContainerFile', 'get', 'destructive'],
   ])('%s %s → %s', (path, method, cls) => expect(classifyOperation(path, method)).toBe(cls));
 });
