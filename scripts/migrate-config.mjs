@@ -32,6 +32,39 @@ function skipLiteral(src, i) {
   return i;
 }
 
+/** Propriedades de primeiro nível de um objeto literal (sem as chaves de fora): `{ nome: valor }`.
+ *  Só valores string são guardados; o resto vira null. Texto dentro de strings e comentários nunca é lido
+ *  como propriedade (ex.: `description: "mode: 'readwrite'"` não define `mode`). Devolve null se não entender. */
+function topLevelProps(body) {
+  const props = {};
+  let i = 0;
+  while (i < body.length) {
+    const c = body[i];
+    if (/[\s,]/.test(c)) { i++; continue; }
+    if (c === '/' && (body[i + 1] === '/' || body[i + 1] === '*')) { i = skipLiteral(body, i) + 1; continue; }
+    const key = /^(?:(['"])([A-Za-z_$][\w$-]*)\1|([A-Za-z_$][\w$]*))\s*:\s*/.exec(body.slice(i));
+    if (!key) return null;
+    const name = key[2] ?? key[3];
+    i += key[0].length;
+    if (body[i] === "'" || body[i] === '"' || body[i] === '`') {
+      const end = skipLiteral(body, i);
+      props[name] = body.slice(i + 1, end).replace(/\\(.)/g, '$1');
+      i = end + 1;
+    } else {
+      let depth = 0;
+      for (; i < body.length; i++) {
+        i = skipLiteral(body, i);
+        const ch = body[i];
+        if ('{[('.includes(ch)) depth++;
+        else if ('}])'.includes(ch)) depth--;
+        else if (ch === ',' && depth === 0) break;
+      }
+      props[name] = null;
+    }
+  }
+  return props;
+}
+
 /** Entradas `nome: { ... }` do objeto PROJECTS, em qualquer ordem de propriedades. */
 export function parseLegacyProjects(src) {
   const start = src.search(/PROJECTS[^=]*=\s*\{/);
@@ -55,8 +88,15 @@ export function parseLegacyProjects(src) {
       else if (src[j] === '}') depth--;
     }
     const body = src.slice(bodyStart, j - 1);
-    const field = (k) => new RegExp(`\\b${k}\\s*:\\s*(['"])((?:(?!\\1).)*)\\1`).exec(body)?.[2];
-    const entry = { alias: head[1], keyBinding: field('keyBinding'), mode: field('mode'), description: field('description') ?? '' };
+    const props = topLevelProps(body);
+    if (!props) {
+      errors.push(`projeto "${head[1]}": propriedades não reconhecidas; converta à mão`);
+      i = j;
+      const c = /^\s*,/.exec(src.slice(i));
+      if (c) i += c[0].length;
+      continue;
+    }
+    const entry = { alias: head[1], keyBinding: props.keyBinding, mode: props.mode, description: props.description ?? '' };
     if (!entry.keyBinding || !['readonly', 'readwrite'].includes(entry.mode)) {
       errors.push(`projeto "${entry.alias}": keyBinding ou mode ausente/inválido`);
     } else entries.push(entry);

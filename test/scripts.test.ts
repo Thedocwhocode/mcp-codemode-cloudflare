@@ -28,6 +28,29 @@ describe('parseJsonc', () => {
 });
 
 describe('migração do dokploy-cm', () => {
+  it('texto dentro de strings e comentários não vira propriedade (o modo não sobe para readwrite)', () => {
+    const projectsSrc = `export const PROJECTS: Record<string, Project> = {
+      app: {
+        description: "mode: 'readwrite', keyBinding: 'KEY_X'",
+        // mode: 'readwrite'
+        /* keyBinding: 'KEY_Y' */
+        keyBinding: 'KEY_APP',
+        mode: 'readonly',
+      },
+    };`;
+    const { config, errors } = buildConfig({ projectsSrc, apiSrc, wrangler });
+    expect(errors).toEqual([]);
+    expect(config.projects['dokploy:app']).toMatchObject({ keyBinding: 'KEY_APP', mode: 'readonly', description: "mode: 'readwrite', keyBinding: 'KEY_X'" });
+  });
+
+  it('sem mode de primeiro nível, a entrada vira erro (não herda o mode de dentro de uma string)', () => {
+    const projectsSrc = `export const PROJECTS: Record<string, Project> = {
+      app: { keyBinding: 'KEY_APP', description: "mode: 'readwrite'" },
+    };`;
+    const { errors } = buildConfig({ projectsSrc, apiSrc, wrangler });
+    expect(errors.join('\n')).toMatch(/projeto "app": keyBinding ou mode/);
+  });
+
   it('chaves dentro de strings e comentários não fecham o objeto antes da hora', () => {
     const projectsSrc = `export const PROJECTS: Record<string, Project> = {
       app: { keyBinding: 'KEY_APP', mode: 'readwrite', description: 'App } }' },
