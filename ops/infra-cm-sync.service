@@ -1,0 +1,18 @@
+# Copia as keys do OpenBao para o Cloudflare Secrets Store. Instale em /etc/systemd/system/ junto com o .timer.
+[Unit]
+Description=infra-cm: sincroniza keys do OpenBao para o Cloudflare Secrets Store
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# BAO_ADDR, BAO_TOKEN (ou BAO_ROLE_ID + BAO_SECRET_ID_FILE) e INFRA_CONFIG. Arquivo com permissão 0600.
+EnvironmentFile=/etc/infra-cm/sync.env
+ExecStart=/opt/infra-cm/ops/openbao-sync.sh
+# Usuário dedicado, com leitura no infra.config.json e no arquivo do secret_id do AppRole:
+#   sudo useradd --system --no-create-home infra-cm
+User=infra-cm
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes

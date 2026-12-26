@@ -1,5 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { sandboxCode } from '../src/mcp/sandbox';
+
+// A raiz do @cloudflare/codemode importa módulos cloudflare:, que o Node não carrega. Aqui só importa o
+// formato do código gerado; o normalizeCode real roda nos testes do Workers e em produção.
+vi.mock('@cloudflare/codemode', () => ({ normalizeCode: (code: string) => code.trim() }));
 
 const spec = {
   paths: { '/cf/zones': { get: { parameters: [{ $ref: '#/components/parameters/cf_page' }] } } },

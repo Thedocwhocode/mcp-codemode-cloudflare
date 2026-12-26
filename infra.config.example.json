@@ -41,6 +41,7 @@
   },
   "deploy": {
     "workerName": "infra-cm",
+    "accountId": "ID-DA-CONTA-CLOUDFLARE",
     "route": "mcp.exemplo.com",
     "accessTeamDomain": "seu-time.cloudflareaccess.com",
     "accessAud": "COLE-O-AUD-DA-APLICACAO",
