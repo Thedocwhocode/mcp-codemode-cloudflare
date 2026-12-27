@@ -3,7 +3,7 @@
 // alert_type podem faltar). "data" muda por tipo de alerta e não é gravado.
 import { z } from 'zod';
 import { PROJECTS } from '../config/load';
-import { clip, isoOrNull, type InfraEvent } from './store';
+import { isoOrNull, type InfraEvent } from './store';
 
 const str = z.string().optional().catch(undefined);
 const payloadSchema = z.object({
@@ -29,7 +29,8 @@ export function fromCloudflare(body: unknown): InfraEvent | null {
   const parsed = payloadSchema.safeParse(body);
   if (!parsed.success) return null;
   const p = parsed.data;
-  const tipo = clip(p.alert_type, 80) || 'outro';
+  // O tipo sai fora da moldura de texto externo: só passa se tiver cara de identificador (ex.: tunnel_health_event).
+  const tipo = /^\w{1,80}$/.test(p.alert_type ?? '') ? (p.alert_type as string) : 'outro';
   const estado = p.alert_event === 'ALERT_STATE_EVENT_START' ? 'firing' : p.alert_event === 'ALERT_STATE_EVENT_END' ? 'resolved' : 'info';
   return {
     fonte: 'cloudflare',
@@ -43,8 +44,8 @@ export function fromCloudflare(body: unknown): InfraEvent | null {
     identidade: p.alert_correlation_id
       ? [p.alert_type ?? '', 'id', p.alert_correlation_id]
       : [p.alert_type ?? '', 'texto', p.policy_id ?? '', p.name ?? '', p.text],
-    titulo: clip(p.name ?? p.policy_name, 200) || 'Cloudflare',
-    texto: clip(p.text, 500),
+    titulo: p.name || p.policy_name || 'Cloudflare',
+    texto: p.text,
     link: null,
     ocorridoEm: isoOrNull(p.ts === undefined ? undefined : p.ts * 1000), // ts em segundos
   };

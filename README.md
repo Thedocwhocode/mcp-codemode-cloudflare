@@ -45,7 +45,8 @@ que valida a chamada, aplica a política e injeta a key. **A key nunca chega ao 
    - **tool**: `execute` só aceita `read`;
    - **modo**: `readonly` só lê; `readwrite` escreve; `destructive` vira plano; `billable` nunca roda;
    - **limite de taxa por key** (um Durable Object por credencial; Hostinger ~80/min, Cloudflare ~200/min).
-3. A key sai do Secrets Store e vai no header. Campos sensíveis voltam `[REDACTED]`. Texto bruto (logs) volta
+3. A key sai do Secrets Store e vai no header. Campos sensíveis voltam `[REDACTED]`, e um pedido que
+   contenha esse texto é recusado (apagaria o segredo real). Texto bruto (logs) volta
    entre marcadores `«dados-não-confiáveis …»`, para o modelo tratar como dado, não como instrução.
 4. Uma linha de auditoria vai para os Workers Logs e para o D1: quem, projeto, operação, classe, resultado e motivo. Nunca
    argumentos nem respostas: num pedido recusado, o path é cortado no primeiro caractere inválido.
@@ -66,10 +67,13 @@ O agente lê o mesmo histórico com `execute`: projeto `infra:central`, paths `/
 
 - Problema e recuperação têm o mesmo `fingerprint`: `firing` abre, `resolved` encerra. Exceção: alerta da Cloudflare sem
   `alert_correlation_id` só casa se nome e texto forem iguais; se não casar, fica aberto, e o estado real está na API.
+- O build se identifica pelo ID do serviço, então production e staging não se misturam. Os **backups** do Dokploy não informam
+  o ambiente: com nomes iguais em dois ambientes, o sucesso de um encerra a falha do outro. Use nomes diferentes.
 - Entrega repetida é gravada uma vez só, desde que a fonte mande a data. Sem data (como no teste da Cloudflare), cada
   entrega vira um registro.
 - O `errorMessage` do Dokploy **não** é gravado (log de build pode trazer segredo); fica o link do build.
-- Título e texto dos eventos são externos: saem entre os marcadores `«dados-não-confiáveis …»`.
+- Título, texto, alvo e link dos eventos são externos: saem juntos em `descricao`, entre os marcadores `«dados-não-confiáveis …»`.
+- Webhook recusado (corpo grande demais ou formato estranho) não vira evento, mas deixa uma linha nos Workers Logs.
 - Se o D1 cair, as operações continuam e a auditoria fica nos Workers Logs.
 
 ### Ligar os webhooks

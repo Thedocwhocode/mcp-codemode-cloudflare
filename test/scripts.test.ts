@@ -128,12 +128,13 @@ describe('scripts de deploy', () => {
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
   // Checkout de mentira: o render e o wrangler só anotam como foram chamados.
-  function deploy(args: string[], failOn = '') {
+  function deploy(args: string[], failOn = '', listed = '✅ No migrations to apply!') {
     const log = join(dir, 'log');
     const fake = (name: string) => `
       const { appendFileSync } = await import('node:fs');
       const call = ['${name}', ...process.argv.slice(2)].join(' ');
       appendFileSync(${JSON.stringify(log)}, call + '\\n');
+      if (call.includes('migrations list')) console.log(${JSON.stringify(listed)});
       process.exit(${JSON.stringify(failOn)} && call.startsWith(${JSON.stringify(failOn)}) ? 3 : 0);`;
     mkdirSync(join(dir, 'scripts'));
     mkdirSync(join(dir, 'node_modules/wrangler/bin'), { recursive: true });
@@ -146,10 +147,11 @@ describe('scripts de deploy', () => {
     return { status, calls: existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n') : [] };
   }
   const MIGRATE = 'wrangler d1 migrations apply DB --remote -c wrangler.local.jsonc';
+  const LIST = 'wrangler d1 migrations list DB --remote -c wrangler.local.jsonc';
   const PUBLISH = 'wrangler deploy -c wrangler.local.jsonc';
 
   it('deploy: render, migrações e só então a publicação', () => {
-    expect(deploy(['--minify'])).toEqual({ status: 0, calls: ['render', MIGRATE, `${PUBLISH} --minify`] });
+    expect(deploy(['--minify'])).toEqual({ status: 0, calls: ['render', MIGRATE, LIST, `${PUBLISH} --minify`] });
   });
   it('--dry-run não toca o banco remoto', () => {
     expect(deploy(['--dry-run'])).toEqual({ status: 0, calls: ['render', `${PUBLISH} --dry-run`] });
@@ -163,6 +165,9 @@ describe('scripts de deploy', () => {
   });
   it('migração que falha impede a publicação e devolve o código do erro', () => {
     expect(deploy([], 'wrangler d1')).toEqual({ status: 3, calls: ['render', MIGRATE] });
+  });
+  it('migração recusada na pergunta do wrangler (que sai com 0) impede a publicação', () => {
+    expect(deploy([], '', 'Migrations to be applied:\n0001_init.sql')).toEqual({ status: 1, calls: ['render', MIGRATE, LIST] });
   });
   it('npm run deploy usa o script', () => {
     expect(JSON.parse(readFileSync('package.json', 'utf8')).scripts.deploy).toBe('node scripts/deploy.mjs');

@@ -18,9 +18,24 @@ function run(script, ...rest) {
   if (error) console.error(error.message);
   if (status !== 0) process.exit(status ?? 1);
 }
+
+// Quem responde "não" à pergunta do wrangler sai do apply com código 0: só a lista diz se ficou algo pendente.
+function assertMigrated() {
+  const { status, stdout } = spawnSync(process.execPath, [WRANGLER, 'd1', 'migrations', 'list', 'DB', '--remote', ...CONFIG], {
+    cwd: root,
+    encoding: 'utf8',
+    stdio: ['inherit', 'pipe', 'inherit'],
+  });
+  if (status === 0 && stdout.includes('No migrations to apply')) return;
+  console.error(`${stdout ?? ''}\nNada foi publicado: ainda há migração pendente no D1 (ou não deu para conferir). Rode de novo e confirme a migração.`);
+  process.exit(status || 1);
+}
 const WRANGLER = 'node_modules/wrangler/bin/wrangler.js';
 const CONFIG = ['-c', 'wrangler.local.jsonc'];
 
 run('scripts/render-wrangler.mjs');
-if (!args.some((a) => ['--dry-run', '--help', '-h'].includes(a))) run(WRANGLER, 'd1', 'migrations', 'apply', 'DB', '--remote', ...CONFIG);
+if (!args.some((a) => ['--dry-run', '--help', '-h'].includes(a))) {
+  run(WRANGLER, 'd1', 'migrations', 'apply', 'DB', '--remote', ...CONFIG);
+  assertMigrated();
+}
 run(WRANGLER, 'deploy', ...CONFIG, ...args);

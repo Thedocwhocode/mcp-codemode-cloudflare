@@ -55,11 +55,13 @@ export function validatePath(provider: Provider, inner: unknown): string {
   return inner;
 }
 
+export const REDACTED = '[REDACTED]';
+
 export function redact(value: unknown, sensitive: RegExp): unknown {
   if (Array.isArray(value)) return value.map((v) => redact(v, sensitive));
   if (value && typeof value === 'object') {
     return Object.fromEntries(
-      Object.entries(value).map(([k, v]) => [k, sensitive.test(k) && v !== null && v !== '' ? '[REDACTED]' : redact(v, sensitive)]),
+      Object.entries(value).map(([k, v]) => [k, sensitive.test(k) && v !== null && v !== '' ? REDACTED : redact(v, sensitive)]),
     );
   }
   return value;

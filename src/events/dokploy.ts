@@ -13,6 +13,9 @@ const payloadSchema = z.object({
   alertType: str,
   projectName: str,
   applicationName: str,
+  applicationType: str,
+  databaseType: str,
+  serviceType: str,
   databaseName: str,
   volumeName: str,
   serverName: str,
@@ -40,6 +43,11 @@ function kind(p: Payload): string {
   return p.type || p.status ? 'outro' : 'teste'; // testCustomConnection manda só title, message e timestamp
 }
 
+/** O link do build traz o ID do serviço: é o que separa a "api" de production da "api" de staging (o payload não diz o ambiente). */
+function serviceId(link: string | undefined): string | null {
+  return link && URL.canParse(link) ? new URL(link).searchParams.get('service') : null;
+}
+
 // Tipos em que um sucesso encerra a falha anterior do mesmo alvo.
 const RECOVERS = new Set(['build', 'database-backup', 'volume-backup', 'dokploy-backup']);
 
@@ -53,9 +61,10 @@ export function fromDokploy(body: unknown): InfraEvent | null {
   const recurso = p.databaseName ?? p.volumeName;
   // Projeto sem alias aparece pelo nome no alvo.
   const alvo = [projeto ? '' : p.projectName, p.applicationName, recurso].filter(Boolean).join('/') || p.serverName;
+  const servico = serviceId(p.buildLink);
   // Sem aplicação nem banco, o alvo é o servidor. CPU e memória do mesmo servidor são problemas diferentes.
-  const servidor = p.applicationName || recurso ? '' : (p.serverName ?? '');
-  const medida = tipo === 'server-threshold' ? (p.type ?? '') : '';
+  const servidor = p.applicationName || recurso ? undefined : p.serverName;
+  const medida = tipo === 'server-threshold' ? p.type : undefined;
   return {
     fonte: 'dokploy',
     projeto,
@@ -63,9 +72,12 @@ export function fromDokploy(body: unknown): InfraEvent | null {
     estado: failed ? 'firing' : RECOVERS.has(tipo) && p.status === 'success' ? 'resolved' : 'info',
     gravidade: p.status === 'error' ? 'erro' : p.status === 'alert' || tipo === 'dokploy-restart' ? 'aviso' : 'info',
     alvo: clip(alvo, 120) || null,
-    identidade: [tipo, p.projectName ?? '', p.applicationName ?? '', recurso ?? '', servidor, medida],
-    titulo: clip(p.title, 200),
-    texto: clip(p.message, 500),
+    // Sem o ID (backups), valem os nomes: ali o Dokploy não informa o ambiente.
+    identidade: servico
+      ? [tipo, 'servico', servico]
+      : [tipo, 'nomes', ...[p.projectName, p.applicationName, p.applicationType, p.databaseType, p.serviceType, recurso, servidor, medida].map((v) => v ?? '')],
+    titulo: p.title,
+    texto: p.message ?? '',
     link: safeLink(p.buildLink),
     ocorridoEm: isoOrNull(p.timestamp),
   };

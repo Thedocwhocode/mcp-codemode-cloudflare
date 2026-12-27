@@ -12,7 +12,9 @@ export interface EventsEnv {
   EVENTS_CLOUDFLARE?: SecretBinding;
 }
 
-const MAX_BODY_BYTES = 64 * 1024;
+// Dokploy: o errorMessage vem inteiro no corpo e não há reenvio, então o limite é folgado (a rota exige service token).
+const MAX_BODY_BYTES = { dokploy: 2 * 1024 * 1024, cloudflare: 64 * 1024 } as const;
+type Fonte = keyof typeof MAX_BODY_BYTES;
 const reply = (status: number, resultado: string) => Response.json({ resultado }, { status });
 
 /** Compara em tempo constante (pelo hash, para o tamanho também não vazar). Segredo ausente nunca confere. */
@@ -25,31 +27,36 @@ export async function secretMatches(given: string | null, binding: SecretBinding
 }
 
 /** Lê o corpo até o limite; null se passar (o content-length pode mentir ou faltar). */
-async function readBody(request: Request): Promise<string | null> {
-  if (Number(request.headers.get('content-length') ?? 0) > MAX_BODY_BYTES) return null;
+async function readBody(request: Request, max: number): Promise<string | null> {
+  if (Number(request.headers.get('content-length') ?? 0) > max) return null;
   if (!request.body) return '';
   const decoder = new TextDecoder();
   let size = 0;
   let text = '';
   for await (const chunk of request.body as ReadableStream<Uint8Array>) {
     size += chunk.byteLength;
-    if (size > MAX_BODY_BYTES) return null;
+    if (size > max) return null;
     text += decoder.decode(chunk, { stream: true });
   }
   return text + decoder.decode();
 }
 
-async function ingest(request: Request, db: D1Database, normalize: (body: unknown) => InfraEvent | null): Promise<Response> {
-  const text = await readBody(request);
-  if (text === null) return reply(413, 'corpo acima de 64 KB');
+async function ingest(request: Request, db: D1Database, fonte: Fonte, normalize: (body: unknown) => InfraEvent | null): Promise<Response> {
+  // Um evento recusado se perde (a fonte não reenvia): fica no log, só com metadados.
+  const refuse = (status: number, motivo: string) => {
+    console.error(JSON.stringify({ evento: 'infra-cm', falha: 'recusado', fonte, status, motivo }));
+    return reply(status, motivo);
+  };
+  const text = await readBody(request, MAX_BODY_BYTES[fonte]);
+  if (text === null) return refuse(413, `corpo acima de ${MAX_BODY_BYTES[fonte] / 1024} KB`);
   let body: unknown;
   try {
     body = JSON.parse(text);
   } catch {
-    return reply(400, 'JSON inválido');
+    return refuse(400, 'JSON inválido');
   }
   const event = normalize(body);
-  if (!event) return reply(400, 'formato desconhecido');
+  if (!event) return refuse(400, 'formato desconhecido');
   try {
     return reply(200, (await saveEvent(db, event)) ? 'gravado' : 'repetido');
   } catch {
@@ -63,7 +70,7 @@ async function ingest(request: Request, db: D1Database, normalize: (body: unknow
 export async function receiveCloudflare(request: Request, env: EventsEnv): Promise<Response> {
   if (!CONFIG.events.cloudflare) return new Response('not found', { status: 404 });
   if (!(await secretMatches(request.headers.get('cf-webhook-auth'), env.EVENTS_CLOUDFLARE))) return new Response('forbidden', { status: 403 });
-  return ingest(request, env.DB, fromCloudflare);
+  return ingest(request, env.DB, 'cloudflare', fromCloudflare);
 }
 
 /** Atrás do Access: service token com "events:dokploy" e, além dele, o segredo do webhook. */
@@ -72,5 +79,5 @@ export async function receiveDokploy(request: Request, env: EventsEnv, who: Iden
   if (!who.can('events:dokploy') || !(await secretMatches(request.headers.get('x-infra-secret'), env.EVENTS_DOKPLOY))) {
     return new Response('forbidden', { status: 403 });
   }
-  return ingest(request, env.DB, fromDokploy);
+  return ingest(request, env.DB, 'dokploy', fromDokploy);
 }

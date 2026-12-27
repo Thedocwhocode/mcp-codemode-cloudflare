@@ -50,6 +50,8 @@ interface EventRow {
   id: number;
   titulo: string;
   texto: string;
+  alvo: string | null;
+  link: string | null;
   [column: string]: unknown;
 }
 
@@ -70,8 +72,11 @@ export async function listEvents(db: D1Database, query: unknown) {
     ],
     q.limit,
   );
-  // Título e texto vieram de fora: saem na moldura, para um modelo (agente ou n8n) tratar como dado.
-  const events = rows.map(({ titulo, texto, ...rest }) => ({ ...rest, descricao: frameUntrusted(texto ? `${titulo}\n${texto}` : titulo) }));
+  // Tudo o que foi escrito fora (inclusive nomes de aplicação) sai na moldura, para um modelo (agente ou n8n) tratar como dado.
+  const events = rows.map(({ titulo, texto, alvo, link, ...rest }) => ({
+    ...rest,
+    descricao: frameUntrusted([titulo, texto, alvo && `alvo: ${alvo}`, link && `link: ${link}`].filter(Boolean).join('\n')),
+  }));
   return { events, next_cursor };
 }
 

@@ -61,6 +61,16 @@ describe('política ponta a ponta', { timeout: 30_000 }, () => {
     expect(await consumeApproval(env.APPROVALS, out.approvalId)).toBeNull();
   });
 
+  it('valor redigido não volta para a API (sobrescreveria o segredo de verdade)', async () => {
+    const before = calls.length;
+    for (const body of [{ webhookUrl: '[REDACTED]' }, { env: 'A=1\nB=[REDACTED]' }, { headers: [{ x: '[REDACTED]' }] }]) {
+      await expect(run({ project: 'dokploy:exemplo', method: 'POST', path: '/dokploy/notification.updateSlack', body })).rejects.toThrow(/\[REDACTED\].*omita/);
+    }
+    expect(calls.length).toBe(before);
+    await run({ project: 'dokploy:exemplo', method: 'POST', path: '/dokploy/notification.updateSlack', body: { appDeploy: true } });
+    expect(calls.length).toBe(before + 1);
+  });
+
   it('path sem prefixo é recusado com o formato novo', () => {
     expect(() => check(fakeEnv, { project: 'dokploy:exemplo', method: 'GET', path: '/project.all' }, 'read')).toThrow(/\/dokploy\/project\.all/);
   });

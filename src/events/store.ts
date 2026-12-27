@@ -9,6 +9,7 @@ export interface InfraEvent {
   alvo: string | null;
   /** O que identifica o problema, sem cortes. O hash disto é o fingerprint, que liga o "resolvido" ao "falhou". */
   identidade: string[];
+  /** Texto externo inteiro: o corte é na gravação, para a deduplicação comparar tudo. */
   titulo: string;
   texto: string;
   link: string | null;
@@ -40,17 +41,24 @@ async function sha256(parts: string[]): Promise<string> {
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-/** Grava uma vez só: a mesma entrega repetida devolve false. Sem data da fonte não dá para saber se repetiu. */
+/**
+ * Grava uma vez só: a mesma entrega repetida devolve false. Sem data da fonte não dá para saber se repetiu.
+ * O texto entra na comparação: a Cloudflare usa um ID por grupo de alertas e data em segundos, então dois alertas
+ * diferentes podem coincidir em todo o resto.
+ */
 export async function saveEvent(db: D1Database, ev: InfraEvent): Promise<boolean> {
   const now = new Date().toISOString();
   const fingerprint = await sha256([ev.fonte, ...ev.identidade]);
-  const dedupeKey = await sha256([fingerprint, ev.estado, ev.ocorridoEm ?? crypto.randomUUID()]);
+  const dedupeKey = await sha256([fingerprint, ev.estado, ev.ocorridoEm ?? crypto.randomUUID(), ev.titulo, ev.texto]);
   const { meta } = await db
     .prepare(
       `INSERT INTO events (recebido_em, ocorrido_em, fonte, projeto, tipo, estado, gravidade, alvo, fingerprint, titulo, texto, link, dedupe_key)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (dedupe_key) DO NOTHING`,
     )
-    .bind(now, ev.ocorridoEm ?? now, ev.fonte, ev.projeto, ev.tipo, ev.estado, ev.gravidade, ev.alvo, fingerprint, ev.titulo, ev.texto, ev.link, dedupeKey)
+    .bind(
+      now, ev.ocorridoEm ?? now, ev.fonte, ev.projeto, ev.tipo, ev.estado, ev.gravidade, ev.alvo, fingerprint,
+      clip(ev.titulo, 200), clip(ev.texto, 500), ev.link, dedupeKey,
+    )
     .run();
   return meta.changes > 0;
 }
