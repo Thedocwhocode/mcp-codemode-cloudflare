@@ -53,8 +53,9 @@ export function fromDokploy(body: unknown): InfraEvent | null {
   const recurso = p.databaseName ?? p.volumeName;
   // Projeto sem alias aparece pelo nome no alvo.
   const alvo = [projeto ? '' : p.projectName, p.applicationName, recurso].filter(Boolean).join('/') || p.serverName;
-  // CPU e memória do mesmo servidor são problemas diferentes.
-  const limite = tipo === 'server-threshold' ? [p.serverName ?? '', p.type ?? ''] : [];
+  // Sem aplicação nem banco, o alvo é o servidor. CPU e memória do mesmo servidor são problemas diferentes.
+  const servidor = p.applicationName || recurso ? '' : (p.serverName ?? '');
+  const medida = tipo === 'server-threshold' ? (p.type ?? '') : '';
   return {
     fonte: 'dokploy',
     projeto,
@@ -62,7 +63,7 @@ export function fromDokploy(body: unknown): InfraEvent | null {
     estado: failed ? 'firing' : RECOVERS.has(tipo) && p.status === 'success' ? 'resolved' : 'info',
     gravidade: p.status === 'error' ? 'erro' : p.status === 'alert' || tipo === 'dokploy-restart' ? 'aviso' : 'info',
     alvo: clip(alvo, 120) || null,
-    identidade: [tipo, p.projectName ?? '', p.applicationName ?? '', recurso ?? '', ...limite],
+    identidade: [tipo, p.projectName ?? '', p.applicationName ?? '', recurso ?? '', servidor, medida],
     titulo: clip(p.title, 200),
     texto: clip(p.message, 500),
     link: safeLink(p.buildLink),

@@ -161,6 +161,15 @@ describe('eventos do Dokploy', { timeout: 30_000 }, () => {
       expect(String(a?.alvo).length).toBeLessThanOrEqual(120);
     }
   });
+  it('sem aplicação nem banco, o servidor identifica o evento', async () => {
+    for (const payload of [{ title: 'Build Error', type: 'build', status: 'error' }, { title: 'Server CPU Alert', type: 'CPU', status: 'alert', alertType: 'server-threshold' }]) {
+      await env.DB.prepare('DELETE FROM events').run();
+      for (const serverName of ['vps1', 'vps2', 'vps2']) await dokploy({ ...base, ...payload, serverName });
+      const [a, b, ...rest] = await rows();
+      expect([a?.alvo, b?.alvo, rest.length]).toEqual(['vps1', 'vps2', 0]);
+      expect(a?.fingerprint).not.toBe(b?.fingerprint);
+    }
+  });
   it('link que não é http(s) é descartado', async () => {
     await dokploy({ ...buildError, buildLink: 'javascript:alert(1)' });
     expect((await rows())[0]?.link).toBeNull();
