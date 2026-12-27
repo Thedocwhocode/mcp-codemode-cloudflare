@@ -1,163 +1,112 @@
 ---
 name: codemode-mcp-deploy
-description: Set up, adapt and deploy the open-source mcp-codemode-cloudflare server, a remote Code Mode MCP (search + execute + approve) that runs on a Cloudflare Worker behind Cloudflare Access and puts any OpenAPI-described API in front of a coding agent with three tools, per-project keys in the Secrets Store, read-only/read-write modes and approval for destructive calls. Use when the user wants to expose an API (public, or private behind a Cloudflare Tunnel) to Claude Code, Cursor or another MCP client without handing the agent the API key, or asks to configure, check or deploy this repository.
+description: Set up, migrate and deploy infra-cm, the open-source remote Code Mode MCP server (search, execute, execute_write, approve) on a Cloudflare Worker behind Cloudflare Access that puts Dokploy, the Cloudflare API and Hostinger VPS/DNS behind one policy, with per-project keys synced from OpenBao to the Secrets Store, scope checks, fixed refusals and approval for destructive calls. Use when the user wants to install infra-cm, migrate an older dokploy-cm / mcp-codemode-cloudflare deployment, add a Dokploy, Cloudflare or Hostinger project, or configure, check or deploy this repository.
 license: MIT
-compatibility: Needs Node 20+, the wrangler CLI logged in to a Cloudflare account on the Workers Paid plan, and a domain on Cloudflare. Works best in a shell-capable agent with the repository checked out.
+compatibility: Needs Node 22.18+, the wrangler CLI logged in to a Cloudflare account on the Workers Paid plan, and a domain on Cloudflare. For key sync, an OpenBao (or Vault) instance with the bao CLI, jq and curl. Works best in a shell-capable agent with the repository checked out.
 metadata:
-  version: "1.0.0"
+  version: "2.0.0"
   source: https://github.com/Thedocwhocode/mcp-codemode-cloudflare
 ---
 
-# Deploy a Code Mode MCP server on Cloudflare
+# Deploy infra-cm
 
-The repository [mcp-codemode-cloudflare](https://github.com/Thedocwhocode/mcp-codemode-cloudflare) turns an OpenAPI spec into a remote MCP server with three tools:
+infra-cm turns three APIs into one remote MCP server with four tools:
 
-- `search` reads the spec.
-- `execute` runs agent-written JavaScript in a sandbox with no network. Its only way out is `codemode.request()`.
-- `approve` runs one destructive call that the user approved.
+- `search` reads a merged OpenAPI spec (Dokploy, Cloudflare, Hostinger; prefixes `/dokploy`, `/cf`, `/hostinger`).
+- `execute` runs agent-written JavaScript in a sandbox with no network and may only **read**.
+- `execute_write` may also write; destructive calls become one-time approval plans.
+- `approve` runs one plan the user approved.
 
-The Worker validates every request, applies the policy and injects the key. The agent never sees the key.
+The Worker validates every request (project, provider, path, fixed refusals, policy, scope, rate limit) and injects the key. The agent never sees a key.
 
-Your job is to take the user from a fresh checkout to a working `claude mcp add`. Go one stage at a time. Do not move to the next stage until the current one is done.
+Go one stage at a time. Do not move on until the current stage is done.
 
 ## Ground rules
 
-- **Never handle a secret.** API keys go in only through `npx wrangler secrets-store secret create …`, which prompts the user for the value without echoing it. Do not ask the user to paste a key into the chat, and do not write one to any file, `.dev.vars` included.
-- **Do not deploy or change the Cloudflare account without a yes.** Before `wrangler deploy`, `secrets-store … create`, `vpc service create` or any Zero Trust change, say what will happen and wait for the user.
-- **Edit only these files:**
-  - `src/config/api.ts`
-  - `src/config/projects.ts`
-  - `wrangler.jsonc`
-  - `spec/openapi.json`
-  - `policy/classification.json`
-  - `scripts/policy-rules.mjs`, when the classification rules need to change
+- **Never handle a secret.** Keys live in OpenBao and reach the Secrets Store through `ops/openbao-sync.sh`, or are typed by the user at the `wrangler secrets-store secret create` prompt. Never ask the user to paste a key into the chat, never write one to a file.
+- **No deploy or account change without a yes.** Before `npm run deploy`, `secrets-store … create`, `vpc service create` or any Zero Trust change, say what will happen and wait.
+- **Installation files stay out of git**: `infra.config.json`, `wrangler.local.jsonc`, `spec/raw/`. The repository's `wrangler.jsonc` is only a template.
+- **Fail closed.** When unsure how to classify an operation, leave it `destructive`.
+- **Use the repository's tools.** Run `npm ci` once; `npx wrangler` then uses the version pinned in `package-lock.json`.
 
-  RPC and REST APIs both work without touching the rest of `src/`.
-- **Fail closed.** When you are unsure how to classify an operation, use `destructive`.
-- **Use the repository's tools.** Run `npm ci` once. `npx wrangler` then runs the wrangler version pinned in `package-lock.json`, not whatever is newest.
+## Stage 1: Inputs
 
-## Stage 1: Gather the inputs
+Ask for what you do not have yet:
 
-Ask for anything the user has not already given you:
+1. Which providers: Dokploy (URL; public or private behind a Tunnel), Cloudflare (account ID, zone IDs), Hostinger (VPS IDs, domains with DNS at Hostinger).
+2. The projects: an alias `provider:name`, `readonly` or `readwrite`, a one-line description, and the scope IDs.
+3. The MCP hostname (for example `mcp.example.com`) and the emails allowed in.
+4. Whether keys come from OpenBao (recommended) or are typed at the wrangler prompt.
 
-1. The API's base URL, and whether it is public or private (only reachable on a server or LAN).
-2. The auth header the API expects (for example `x-api-key`, or `Authorization: Bearer`).
-3. Where the OpenAPI JSON is: a URL or a file.
-4. The projects or keys: a short alias for each, `readonly` or `readwrite`, and a one-line description.
-5. The hostname for the MCP server (for example `mcp.example.com`, on a zone in their Cloudflare account) and the emails allowed in.
+## Stage 2: `infra.config.json`
 
-## Stage 2: Describe the API (`src/config/api.ts`)
+- **New install:** `cp infra.config.example.json infra.config.json` and fill it in.
+- **Migrating an old dokploy-cm:** before updating the checkout, copy the old `src/config/projects.ts`, `src/config/api.ts` and `wrangler.jsonc` to a backup folder. Then update the code and run `npm run config:migrate <backup-folder>`. It keeps the Worker name, so the deploy replaces the old server in place.
 
-Set these fields:
+Per project: `keyBinding` (UPPER_SNAKE), optional `secretName` (name in OpenBao and the Secrets Store), `mode`, `description`, `scope`.
 
-| Field | What to set |
-|---|---|
-| `name` | Short API name. It shows up in the audit log |
-| `baseUrl` | The real origin for a public API. For a private API, the local origin (for example `http://127.0.0.1:3000/api`) |
-| `authHeader` | The header name |
-| `authPrefix` | `'Bearer '` (with the space) for `Authorization: Bearer <key>`; `''` for a bare key |
-| `methods` | The HTTP methods the spec uses |
-| `pathPattern` | `PATH_PATTERNS.rpc` for `/<router>.<procedure>` paths, `PATH_PATTERNS.rest` for REST (`/apps/{id}`) |
-| `pathExample` | One real path, such as `/apps/123` |
-| `sensitiveFields` | Response fields to mask. Keep the defaults and add the API's own names |
-| `help` | Two or three lines on call conventions and the shape of the main list endpoint |
+- Dokploy: create a **scoped key per project** in Dokploy v0.32 (Custom, limited to the project) plus one read-only key; no `scope` needed.
+- Cloudflare: `scope.account_id` and `scope.zone_id`. Prefer a token restricted to those zones, read-only unless the project is `readwrite`.
+- Hostinger: `scope.virtualMachineId` and `scope.domain`. The token has the power of the whole account; the Worker's scope is the only limit.
 
 ## Stage 3: Spec and policy
 
-1. Save the raw spec as `spec/raw.json`. Git ignores it.
-2. Run `npm run spec:trim`, then `npm run spec:classify`.
-3. For a REST API, read [references/rest-apis.md](references/rest-apis.md). It covers the classification rules and what to review.
-4. Show the user the counts and a sample of each class from `policy/classification.json`. Ask them to look at the `write` list in particular. Anything that deletes, stops, rotates credentials, changes permissions, spends money or sends messages must be `destructive`.
+```bash
+npm run spec:pull          # Cloudflare + Hostinger + your Dokploy (asks URL and key, key not echoed)
+npm run spec:build         # merged, trimmed spec (fails above 1.5 MB)
+npm run spec:classify      # policy/classification.json
+```
 
-## Stage 4: Projects and keys
+Show the user the class counts per provider and the `write` entries outside Dokploy. Anything that deletes, stops, changes DNS, Access, credentials or costs money must stay `destructive` (rules in `scripts/policy-rules.mjs`; fixed refusals in `src/policy/deny.ts`).
 
-1. Edit `src/config/projects.ts`: one entry per alias, with `keyBinding` in UPPER_SNAKE case.
-2. Tell the user to create each key in the API with the least permissions it needs. The MCP mode is a second barrier, not the only one.
-3. With the user's yes, create the store once:
+## Stage 4: Keys
 
-   ```bash
-   npx wrangler secrets-store store create mcp-keys --remote
-   ```
+With OpenBao (recommended):
 
-4. Then create each secret. The user types the value at the prompt:
+1. The user stores each key in OpenBao at `secret/infra-cm/<secretName>` (field `value`), plus a Cloudflare token with only **Secrets Store Write** at `secret/infra-cm/cf_secrets_store_write`.
+2. On the OpenBao VM: `INFRA_CONFIG=/path/infra.config.json ops/openbao-sync.sh --dry-run`, then without `--dry-run`. It prints names only.
+3. Optional: install `ops/infra-cm-sync.service` and `.timer` (daily sync, dedicated `infra-cm` user).
 
-   ```bash
-   npx wrangler secrets-store secret create <STORE_ID> --name <secret_name> --scopes workers --remote
-   ```
-
-5. Add one `secrets_store_secrets` entry per project to `wrangler.jsonc`, with the same `binding` name as in `projects.ts`.
+Without OpenBao: with the user's yes, `npx wrangler secrets-store secret create <STORE_ID> --name <secretName> --scopes workers --remote` per key; the user types the value at the prompt.
 
 ## Stage 5: Cloudflare Access (the user does this in the dashboard)
 
-Walk the user through these steps:
+1. Zero Trust → Access → Applications → Self-hosted, domain = the MCP hostname.
+2. Policy Allow with the user's emails. Turn on **Managed OAuth**.
+3. Copy the **AUD tag** and the team domain into `deploy.accessAud` and `deploy.accessTeamDomain`.
 
-1. Zero Trust → Access → Applications → Add an application → Self-hosted.
-2. Set the domain to the MCP hostname.
-3. Add a policy: Allow, with the user's emails.
-4. Turn on **Managed OAuth** for the application.
-5. Copy the **Application Audience (AUD) Tag** and the team domain.
+## Stage 6: Private Dokploy only (Tunnel + Workers VPC)
 
-Put these in `wrangler.jsonc`:
+1. A Cloudflare Tunnel with **no public hostname**, `cloudflared` on the Dokploy server (`infra/cloudflared.service`; token in a `0600` file).
+2. With the user's yes: `npx wrangler vpc service create <name> --type http --tunnel-id <TUNNEL_ID> --ipv4 127.0.0.1 --http-port <PORT>`.
+3. Put the service ID in `deploy.dokployVpcServiceId`.
 
-- `routes`
-- `vars.ACCESS_TEAM_DOMAIN`
-- `vars.ACCESS_AUD`
-
-Leave `workers_dev` and `preview_urls` set to `false`. Either URL would skip Access.
-
-## Stage 6: Private API only (Tunnel + Workers VPC)
-
-1. The user creates a Cloudflared tunnel with **no public hostname** and runs `cloudflared` on the API's server. The repository has a systemd unit in `infra/cloudflared.service`. The tunnel token goes in a file with mode `0600`, never in git.
-2. With the user's yes, create the VPC service:
-
-   ```bash
-   npx wrangler vpc service create <name> --type http --tunnel-id <TUNNEL_ID> --ipv4 127.0.0.1 --http-port <PORT>
-   ```
-
-3. Uncomment `vpc_services` in `wrangler.jsonc` and set the service id.
-
-## Stage 7: Check, test, deploy
-
-Run the bundled checker from the repository root. It reads local files only and makes no network calls:
+## Stage 7: Render, check, test, deploy
 
 ```bash
-node <this-skill-folder>/scripts/check-config.mjs .
-```
-
-Fix every `FAIL`, explain every `WARN` to the user, then run:
-
-```bash
+npm run config:render                                         # writes wrangler.local.jsonc
+node <this-skill-folder>/scripts/check-config.mjs .           # local files only, no network
 npm run typecheck && npm test
 ```
 
-All tests must pass. Do not skip or delete a test to get green.
+Fix every `FAIL`, explain every `WARN`. All tests must pass; never skip or delete a test.
 
-With the user's yes, run `npm run deploy`. Then check that Access answers before the Worker does:
-
-```bash
-curl -i https://<mcp-hostname>/mcp
-```
-
-The expected answer is 401 with an OAuth `WWW-Authenticate`, or a redirect to the Access login. A 200 or a 403 from the Worker means Access is not in front of it. Stop and fix that before you go on.
+With the user's yes: `npm run deploy`. Then `curl -i https://<mcp-hostname>/mcp` must answer 401 from Access (or a redirect to its login). A 200 or a 403 from the Worker means Access is not in front of it: stop and fix that.
 
 ## Stage 8: Connect the agent
 
 ```bash
-claude mcp add --scope user --transport http <name> https://<mcp-hostname>/mcp
-claude mcp login <name>
+claude mcp add --scope user --transport http infra-cm https://<mcp-hostname>/mcp
+claude mcp login infra-cm
 ```
 
-Other MCP clients take the same URL as a remote HTTP server with OAuth.
+Migrating: first `claude mcp remove dokploy-cm` (the old name), so only one server does the job. Suggest allowing `search` and `execute` without prompts, and never auto-allowing `execute_write` or `approve`.
 
-To check that it works, ask for a read-only task, for example "list the resources of project <alias>". Workers Logs should show an `audit` line for the call.
+Check with a read-only task across providers, for example "list my Dokploy apps and the DNS records of zone X". Workers Logs show one `audit` line per call.
 
-If the companion skill **codemode-mcp** is installed, the agent will follow the search → execute → approve workflow by itself.
+If the companion skill **codemode-mcp** is installed, the agent follows search → execute → execute_write → approve by itself.
 
 ## Costs to mention
 
-- Workers Paid is $5 a month. It includes about 1,000 sandbox runs a day.
-- Each `search` or `execute` uses one sandbox run.
-- Above that, each run costs about $0.002.
-- Cloudflare has no spending cap on Workers. Suggest a billing alert.
-
-Prices change: send the user to the Cloudflare pricing pages before they commit.
+- Workers Paid is $5 a month. Each `search`, `execute` or `execute_write` creates one Dynamic Worker (the spec is embedded in its code).
+- Dynamic Workers: 1,000 unique per month included, then about $0.002 each. Prices change: send the user to the Cloudflare pricing pages.

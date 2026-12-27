@@ -1,0 +1,51 @@
+{
+  "providers": {
+    "dokploy": { "baseUrl": "http://127.0.0.1:3000/api", "via": "vpc" },
+    "cf": { "baseUrl": "https://api.cloudflare.com/client/v4" },
+    "hostinger": { "baseUrl": "https://developers.hostinger.com" }
+  },
+  "projects": {
+    "dokploy:meuapp": {
+      "keyBinding": "KEY_DOKPLOY_MEUAPP",
+      "secretName": "dokploy_meuapp",
+      "mode": "readwrite",
+      "description": "Key do Dokploy v0.32 com escopo só neste projeto"
+    },
+    "dokploy:leitura": {
+      "keyBinding": "KEY_DOKPLOY_LEITURA",
+      "secretName": "dokploy_leitura",
+      "mode": "readonly",
+      "description": "Key somente leitura da organização (coleta e diagnóstico)"
+    },
+    "cf:conta": {
+      "keyBinding": "KEY_CF_READ",
+      "secretName": "cf_read",
+      "mode": "readonly",
+      "description": "Token Cloudflare de leitura",
+      "scope": { "account_id": ["ID-DA-CONTA"], "zone_id": ["ID-DA-ZONA"] }
+    },
+    "cf:dns": {
+      "keyBinding": "KEY_CF_WRITE",
+      "secretName": "cf_write",
+      "mode": "readwrite",
+      "description": "Token Cloudflare com DNS Edit e Notifications Write, só nas zonas abaixo",
+      "scope": { "account_id": ["ID-DA-CONTA"], "zone_id": ["ID-DA-ZONA"] }
+    },
+    "hostinger:vps": {
+      "keyBinding": "KEY_HOSTINGER",
+      "secretName": "hostinger",
+      "mode": "readwrite",
+      "description": "VPS do Dokploy e o DNS dos domínios na Hostinger",
+      "scope": { "virtualMachineId": ["123456"], "domain": ["exemplo.com"] }
+    }
+  },
+  "deploy": {
+    "workerName": "infra-cm",
+    "accountId": "ID-DA-CONTA-CLOUDFLARE",
+    "route": "mcp.exemplo.com",
+    "accessTeamDomain": "seu-time.cloudflareaccess.com",
+    "accessAud": "COLE-O-AUD-DA-APLICACAO",
+    "secretsStoreId": "00000000000000000000000000000000",
+    "dokployVpcServiceId": "ID-DO-VPC-SERVICE"
+  }
+}

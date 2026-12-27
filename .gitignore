@@ -5,3 +5,6 @@ node_modules/
 spec/raw.json
 brag-output/
 dist/
+spec/raw/
+infra.config.json
+wrangler.local.jsonc

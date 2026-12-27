@@ -1,239 +1,243 @@
-# mcp-codemode-cloudflare
+# infra-cm
 
-Servidor MCP remoto em **Code Mode** (padrão *search + execute*) rodando num Cloudflare Worker e
-protegido pelo **Cloudflare Access**. Serve para qualquer API que tenha OpenAPI. O exemplo do repositório
-é o [Dokploy](https://dokploy.com), mantido privado atrás de um Cloudflare Tunnel.
+Servidor MCP remoto em **Code Mode** (padrão *search + execute*) num Cloudflare Worker, protegido pelo
+**Cloudflare Access**, que coloca três APIs de infraestrutura atrás de **uma política só**:
 
-Em vez de uma tool por endpoint (centenas de definições no contexto do agente), o servidor expõe três:
+| Provedor | O que entra | Prefixo do path |
+|---|---|---|
+| [Dokploy](https://dokploy.com) (privado, atrás de um Cloudflare Tunnel) | projetos, apps, deploys, logs, saúde do servidor | `/dokploy/…` |
+| Cloudflare | zonas e DNS, Tunnels, Access, notificações, Workers (leitura), certificados | `/cf/…` |
+| Hostinger | VPS (métricas, ações, snapshots, backups) e DNS | `/hostinger/api/…` |
+
+Em vez de uma tool por endpoint (os três somam milhares), o servidor expõe quatro:
 
 | Tool | O que faz |
 |---|---|
-| `search` | o modelo escreve código que filtra o OpenAPI e devolve só as operações relevantes |
-| `execute` | o modelo escreve código que chama a API por `codemode.request({ project, method, path, query, body })` |
-| `approve` | executa um plano destrutivo que o `execute` guardou, uma vez, em até 10 minutos |
+| `search` | o modelo escreve código que filtra o OpenAPI unificado e devolve só as operações relevantes |
+| `execute` | código que **só lê** as APIs, por `codemode.request({ project, method, path, query, body })` |
+| `execute_write` | código que lê e escreve; operação destrutiva vira um **plano com `approvalId`** |
+| `approve` | executa um plano destrutivo aprovado pelo usuário, uma vez, em até 10 minutos |
 
-O código do modelo roda num **sandbox sem rede**. A única saída é `codemode.request()`, atendida pelo
-Worker, que valida a chamada, aplica a política e injeta a key. **A key nunca chega ao modelo.**
+O código do modelo roda num **sandbox sem rede**. A única saída é `codemode.request()`, atendida pelo Worker,
+que valida a chamada, aplica a política e injeta a key. **A key nunca chega ao modelo.** Separar `execute` de
+`execute_write` deixa o cliente liberar leituras sem perguntar e pedir confirmação para escrita.
+
+> O infra-cm é a evolução do servidor que antes atendia só o Dokploy (`dokploy-cm`). A migração está em
+> [Virada do dokploy-cm](#virada-do-dokploy-cm).
 
 [![Vídeo de 22 s: 604 tools viram 3](docs/demo.jpg)](docs/demo.mp4)
 
-*Vídeo de 22 s ([`docs/demo.mp4`](docs/demo.mp4)).*
+*Vídeo de 22 s da versão de uma API ([`docs/demo.mp4`](docs/demo.mp4)). Diagrama da mesma versão em
+[`docs/arquitetura.html`](docs/arquitetura.html).*
 
-![Arquitetura](docs/arquitetura.png)
+## O que acontece numa chamada
 
-Versão interativa do diagrama (tema claro/escuro, exportação): [`docs/arquitetura.html`](docs/arquitetura.html).
+1. O Access confere o login; o Worker revalida o JWT (pessoa por e-mail, ou service token).
+2. O código roda num Dynamic Worker sem rede. Cada `codemode.request()` volta para o Worker, que confere, nesta ordem:
+   - **projeto**: alias `provedor:nome` do `infra.config.json`;
+   - **rota**: o prefixo do path tem de ser do mesmo provedor do projeto;
+   - **path e método**: sem host, `..`, `//`, query ou barra codificada;
+   - **recusas fixas** (`src/policy/deny.ts`): compras, reinstalação de VPS, senhas e chaves, tokens de API,
+     segredos de Worker, criar ou apagar zona, GraphQL. Valem mesmo que alguém edite a tabela de política;
+   - **política** (`policy/classification.json`): `read`, `write`, `destructive` ou `billable`. Fora da tabela = `destructive`;
+   - **escopo**: `zone_id`, `account_id`, `virtualMachineId` e `domain` do path precisam estar no escopo do projeto;
+   - **tool**: `execute` só aceita `read`;
+   - **modo**: `readonly` só lê; `readwrite` escreve; `destructive` vira plano; `billable` nunca roda;
+   - **limite de taxa por key** (um Durable Object por credencial; Hostinger ~80/min, Cloudflare ~200/min).
+3. A key sai do Secrets Store e vai no header. Campos sensíveis voltam `[REDACTED]`. Texto bruto (logs) volta
+   entre marcadores `«dados-não-confiáveis …»`, para o modelo tratar como dado, não como instrução.
+4. Uma linha de auditoria vai para os Workers Logs: quem, projeto, operação, classe, resultado e motivo. Nunca
+   argumentos nem respostas.
 
 ## Por que não um MCP comum
 
-| | MCP comum (local, stdio) | Este servidor |
+| | MCP comum (local, stdio) | infra-cm |
 |---|---|---|
-| Quem pode usar | quem tem o arquivo de config com a key | só quem passa no **Cloudflare Access** (OAuth, e-mail liberado) e ainda tem o JWT revalidado no Worker |
-| Onde fica a key | em texto no `.claude.json` / variável de ambiente da máquina | no **Secrets Store** da Cloudflare; o modelo e a máquina do usuário nunca a veem |
-| O que o modelo pode chamar | qualquer endpoint que a key permita | só paths válidos, do projeto certo, dentro do modo `readonly`/`readwrite` |
-| Operação destrutiva | executa direto | vira um **plano com `approvalId`**; só roda com `approve`, uma vez |
-| Rede do código gerado | — | nenhuma (`globalOutbound: null`) |
-| API privada | precisa expor a porta ou estar na mesma rede | alcançada por **Tunnel + Workers VPC**, sem hostname público |
-| Contexto do agente | uma definição por endpoint (o Dokploy tem 604) | três tools, ~1,4 mil tokens, fixo |
-| Auditoria | nenhuma | uma linha por chamada nos Workers Logs (quem, projeto, operação, classe, status, duração), sem payload |
+| Quem pode usar | quem tem o arquivo com a key | só quem passa no **Cloudflare Access**, com o JWT revalidado no Worker |
+| Onde fica a key | em texto na máquina | no **OpenBao** (fonte) e no **Secrets Store** (cópia que o Worker lê); o modelo nunca vê |
+| O que o modelo pode chamar | tudo o que a key permite | só operações do spec, do projeto certo, dentro do escopo e do modo |
+| Operação destrutiva | executa direto | vira **plano**; só roda com `approve`, uma vez, com a política conferida de novo |
+| Token sem escopo (Hostinger) | poder da conta inteira | contido por modo, escopo e recusas fixas no Worker |
+| Contexto do agente | uma definição por endpoint | quatro tools, custo fixo |
 | Revogar acesso | trocar a key em todas as máquinas | tirar o e-mail da policy do Access |
 
-## Custo: US$ 5 por mês e quanto isso faz
+## Custo
 
-Tudo cabe no plano **Workers Paid (US$ 5/mês)**. O plano é obrigatório porque o sandbox usa Dynamic Workers.
+Tudo roda no plano **Workers Paid (US$ 5/mês)**, obrigatório para os Dynamic Workers do sandbox.
 
-| Recurso | Incluso nos US$ 5 | Uso por chamada do agente |
+| Recurso | Incluso | Uso |
 |---|---|---|
-| Dynamic Workers (sandbox) | **1.000 por dia** (~30 mil/mês) | 1 por `search` ou `execute` (o executor usa `load()` sem ID) |
-| Requests de Worker | 10 milhões/mês | 1 |
-| CPU | 30 milhões de ms/mês | poucos ms (o tempo esperando a API não conta) |
-| Durable Objects (aprovações) | 1 milhão de requests/mês | só em operação destrutiva |
-| Workers Logs (auditoria) | 20 milhões de eventos/mês | 1 a 51 |
+| Dynamic Workers (sandbox) | **1.000 únicos por mês**; depois, US$ 0,002 por Dynamic Worker por dia | 1 por `search`, `execute` ou `execute_write` (cada chamada tem código novo) |
+| Requests de Worker | 10 milhões/mês | 1 por chamada |
+| CPU | 30 milhões de ms/mês | poucos ms; esperar a API não conta |
+| Durable Objects (aprovações, limite de taxa) | 1 milhão de requests/mês | 1 por chamada à API |
 | Access, Tunnel, Workers VPC, Secrets Store | sem custo (Access grátis até 50 usuários; VPC em beta) | — |
 
-**Na prática: cerca de 1.000 chamadas `search`/`execute` por dia, ~30 mil por mês, por US$ 5.** Como cada
-`execute` pode fazer até 50 chamadas à API, isso chega a até ~1,5 milhão de chamadas à API por mês. O
-gargalo é sempre o Dynamic Worker; requests e CPU sobram.
+**Na prática:** até ~1.000 chamadas de tool por mês saem pelos US$ 5. Com 100 chamadas por dia (~3.000 no mês),
+o excedente fica em torno de US$ 4. Cada `execute` pode fazer até 50 chamadas às APIs, então faça o trabalho
+inteiro numa execução em vez de muitas pequenas. A Cloudflare não tem teto de gasto para Workers: crie um alerta
+em **Manage Account → Notifications → Billing**.
 
-Acima de 1.000 no dia, cada `search`/`execute` extra custa US$ 0,002 (US$ 1 a cada 500). A Cloudflare não tem
-teto de gasto para Workers: crie um alerta em **Manage Account → Notifications → Billing** se quiser garantia.
-
-Preços conferidos em outubro de 2026; confira antes de publicar:
+Preços conferidos em dezembro de 2026:
 [Workers](https://developers.cloudflare.com/workers/platform/pricing/) ·
 [Dynamic Workers](https://developers.cloudflare.com/dynamic-workers/pricing/) ·
 [Durable Objects](https://developers.cloudflare.com/durable-objects/platform/pricing/) ·
-[Workers VPC](https://developers.cloudflare.com/workers-vpc/) ·
-[Zero Trust](https://www.cloudflare.com/plans/zero-trust-services/).
+[Workers VPC](https://developers.cloudflare.com/workers-vpc/).
 
-## Passo a passo
+## Instalação
+
+A skill [`codemode-mcp-deploy`](skills/codemode-mcp-deploy/SKILL.md) conduz tudo isto em etapas com confirmação.
 
 ### 0. Pré-requisitos
 
-- Conta Cloudflare com **Workers Paid** e um domínio na Cloudflare (para `mcp.seu-dominio.com`).
-- Node 20+ e `npx wrangler login`.
-- A API alvo, com o OpenAPI em JSON e uma API key por projeto/usuário.
+- Conta Cloudflare com **Workers Paid** e um domínio nela (para `mcp.seu-dominio.com`).
+- Node 22.18+ (os scripts validam a configuração com o mesmo esquema do Worker) e `npx wrangler login`.
+- Keys: Dokploy v0.32 (uma key com escopo por projeto e uma somente leitura), token Cloudflare (leitura; escrita
+  só onde precisar) e token Hostinger.
+- Opcional, recomendado: **OpenBao** (ou Vault) para guardar as keys.
 
 ```bash
-git clone https://github.com/<voce>/mcp-codemode-cloudflare && cd mcp-codemode-cloudflare
-npm install
+git clone https://github.com/Thedocwhocode/mcp-codemode-cloudflare && cd mcp-codemode-cloudflare
+npm ci
 ```
 
-### 1. Descrever a sua API — `src/config/api.ts`
-
-É o único arquivo que muda de uma API para outra:
-
-| Campo | Exemplo (Dokploy) | Para que serve |
-|---|---|---|
-| `baseUrl` | `http://127.0.0.1/api` | origem das chamadas; API pública: `https://api.exemplo.com/v1` |
-| `authHeader` / `authPrefix` | `x-api-key` / `''` | header onde o Worker injeta a key; para `Authorization: Bearer …`, use `authorization` / `'Bearer '` |
-| `methods` | `GET`, `POST` | métodos aceitos (REST: `GET`, `POST`, `PUT`, `PATCH`, `DELETE`) |
-| `pathPattern` / `pathExample` | `PATH_PATTERNS.rpc` / `/project.all` | paths aceitos; `PATH_PATTERNS.rest` para REST (`/apps/123`). Os dois recusam host, `..`, `//`, query e `%2f` |
-| `sensitiveFields` | `env`, `password`, `*token*`… | campos da resposta trocados por `[REDACTED]` antes de chegar ao modelo |
-| `help` | — | texto que o modelo lê na descrição do `execute` |
-
-`LIMITS` define 50 chamadas por `execute`, 15 s por chamada e 1 MB por resposta.
-
-### 2. OpenAPI e classificação das operações
+### 1. `infra.config.json` (fora do git)
 
 ```bash
-# salve o OpenAPI bruto da sua API em spec/raw.json (fora do git), depois:
-npm run spec:trim       # gera spec/openapi.json enxuto (sem respostas; mantém os components que o $ref usa)
-npm run spec:classify   # gera policy/classification.json: "MÉTODO /path" → read | write | destructive
+cp infra.config.example.json infra.config.json
 ```
 
-Revise o `policy/classification.json` no diff. As regras ficam em `scripts/policy-rules.mjs` e valem para os dois
-formatos de API:
+Cada projeto é `provedor:nome`, com `keyBinding`, `secretName`, `mode`, `description` e `scope`
+(Cloudflare: `account_id`, `zone_id`; Hostinger: `virtualMachineId`, `domain`). O bloco `deploy` tem a rota, o
+Access, o Secrets Store e o VPC do Dokploy. Nada disso é segredo; as keys ficam fora.
 
-- **RPC** (Dokploy, `/<router>.<procedure>`): verbos como `remove`, `delete`, `stop`, `kill`, `clean`, `rollback` viram
-  `destructive`, assim como os routers de infraestrutura e de credenciais.
-- **REST** (`/apps/{id}`, vários métodos por path): `DELETE`, ações como `cancel`, `revoke`, `rotate`, `refund`, e
-  qualquer escrita em usuários, papéis, billing, keys, tokens, webhooks ou settings viram `destructive`. `GET` em
-  segredos, env ou arquivos também.
-
-A chave da tabela é `"MÉTODO /template"`. Em tempo de execução, o path concreto (`/apps/42`) casa com o template
-(`/apps/{id}`) e o mais específico vence (`/apps/search` antes de `/apps/{id}`). **Operação fora da tabela é tratada
-como destrutiva** (fail-closed), e `read` só vale para `GET`/`HEAD`, mesmo que a tabela diga outra coisa.
-
-### 3. Projetos e keys — `src/config/projects.ts` + Secrets Store
-
-Cada alias aponta para uma key diferente, com um modo:
-
-```ts
-export const PROJECTS = {
-  exemplo: { keyBinding: 'KEY_EXEMPLO', mode: 'readwrite', description: 'Projeto de exemplo' },
-  leitura: { keyBinding: 'KEY_LEITURA', mode: 'readonly', description: 'Projeto só de leitura' },
-};
-```
-
-Crie o store e uma key por projeto. O comando pede o valor sem mostrar na tela:
+### 2. Spec e política
 
 ```bash
-npx wrangler secrets-store store create mcp-keys --remote          # anote o ID
-npx wrangler secrets-store secret create <STORE_ID> --name api_key_exemplo --scopes workers --remote
+npm run spec:pull       # Cloudflare, Hostinger e o Dokploy da SUA instância (pede URL e key, sem eco)
+npm run spec:build      # spec unificado e enxuto em spec/openapi.json (falha acima de 1,5 MB)
+npm run spec:classify   # policy/classification.json: "MÉTODO /prefixo/path" → classe
 ```
 
-No `wrangler.jsonc`, uma entrada por projeto em `secrets_store_secrets`, com o mesmo `binding` do
-`projects.ts`. Dê a cada key só as permissões que o projeto precisa **na própria API**: o modo do MCP é uma
-segunda barreira, não a única.
+Revise o diff da política. Regras em `scripts/policy-rules.mjs`: no Dokploy, verbos como `remove`, `stop`,
+`reload`, `saveEnvironment` são `destructive`; na Cloudflare e na Hostinger, **toda escrita é destrutiva**, exceto
+uma lista curta (notificações; ligar VPS parada; adicionar registro DNS).
 
-### 4. Cloudflare Access na frente do Worker
+### 3. Keys
 
-1. Zero Trust → **Access → Applications → Add an application → Self-hosted**.
-2. Domínio: `mcp.seu-dominio.com`. Policy: **Allow**, *Emails* = o seu e-mail (ou um grupo).
-3. Ligue **Managed OAuth** na aplicação (o Access passa a ser o servidor OAuth do MCP).
-4. Copie o **Application Audience (AUD) Tag** e o domínio do time (`seu-time.cloudflareaccess.com`).
-
-No `wrangler.jsonc`, troque `routes`, `ACCESS_TEAM_DOMAIN` e `ACCESS_AUD`. O Worker revalida o JWT do Access
-em toda requisição e responde `403` se ele faltar ou for forjado.
-
-### 5. (Só para API privada) Tunnel + Workers VPC
-
-Para uma API que não pode ficar na internet, crie o tunnel em Zero Trust → **Networks → Tunnels → Create a
-tunnel (Cloudflared)**, **sem** Public Hostname, e anote o ID e o token. Depois:
+Com OpenBao, cada key fica em `secret/infra-cm/<secretName>` (campo `value`). Na VM do OpenBao:
 
 ```bash
-npx wrangler vpc service create minha-api --type http --tunnel-id <TUNNEL_ID> --ipv4 127.0.0.1 --http-port 3000
+INFRA_CONFIG=/caminho/infra.config.json ops/openbao-sync.sh --dry-run   # lista o que faria, sem valores
+INFRA_CONFIG=/caminho/infra.config.json ops/openbao-sync.sh             # grava no Secrets Store
 ```
 
-Rode o `cloudflared` no servidor da API com o token do tunnel (unit de exemplo em
-[`infra/cloudflared.service`](infra/cloudflared.service); o token vai num arquivo `0600`, nunca no git) e
-descomente `vpc_services` no `wrangler.jsonc` com o ID do VPC Service. Sem esse binding, o Worker usa `fetch`
-direto, o que serve para API pública.
+O script usa um token Cloudflare só com **Secrets Store Write** (guardado no próprio OpenBao, em
+`cf_secrets_store_write`), não imprime valores e pode rodar todo dia pelo timer em
+[`ops/infra-cm-sync.timer`](ops/infra-cm-sync.timer). Se a VM cair, o Worker segue com a última cópia.
 
-### 6. Testar e publicar
+Sem OpenBao: `npx wrangler secrets-store secret create <STORE_ID> --name <secretName> --scopes workers --remote`
+(o valor é pedido sem aparecer na tela).
+
+### 4. Cloudflare Access
+
+1. Zero Trust → **Access → Applications → Self-hosted**, domínio `mcp.seu-dominio.com`.
+2. Policy **Allow** com o seu e-mail; ligue **Managed OAuth**.
+3. Copie o **AUD tag** e o domínio do time para `deploy.accessAud` e `deploy.accessTeamDomain`.
+
+### 5. Dokploy privado: Tunnel + Workers VPC
+
+Tunnel **sem** Public Hostname, `cloudflared` no servidor do Dokploy
+([`infra/cloudflared.service`](infra/cloudflared.service); token num arquivo `0600`), depois:
 
 ```bash
-npm run typecheck && npm test   # 79 testes: path, política RPC e REST, roteamento de key, fail-closed, aprovação, key nunca vaza
-npm run deploy
-curl -i https://mcp.seu-dominio.com/mcp   # sem login: 401 do Access, com o endereço do OAuth
+npx wrangler vpc service create dokploy --type http --tunnel-id <TUNNEL_ID> --ipv4 127.0.0.1 --http-port 3000
+```
+
+e o ID em `deploy.dokployVpcServiceId`.
+
+### 6. Verificar, testar e publicar
+
+```bash
+npm run config:render                                              # gera wrangler.local.jsonc (fora do git)
+node skills/codemode-mcp-deploy/scripts/check-config.mjs .         # só lê arquivos locais
+npm run typecheck && npm test
+npm run deploy                                                     # usa wrangler.local.jsonc
+curl -i https://mcp.seu-dominio.com/mcp                            # sem login: 401 do Access
 ```
 
 ### 7. Conectar no Claude Code
 
 ```bash
-claude mcp add --scope user --transport http minha-api https://mcp.seu-dominio.com/mcp
-claude mcp login minha-api      # abre o login do Access no navegador
+claude mcp add --scope user --transport http infra-cm https://mcp.seu-dominio.com/mcp
+claude mcp login infra-cm
 ```
 
-Depois peça, por exemplo: *"use o minha-api e liste os apps do projeto exemplo"*.
+Libere sem perguntar só `search` e `execute`; nunca `execute_write` nem `approve`.
+
+## Virada do dokploy-cm
+
+O infra-cm **substitui** o dokploy-cm no mesmo lugar: mesmo Worker, mesma rota, mesmos Durable Objects.
+
+1. Antes de atualizar o checkout, guarde os arquivos antigos:
+   ```bash
+   mkdir -p ../dokploy-cm-backup && cp src/config/projects.ts src/config/api.ts wrangler.jsonc ../dokploy-cm-backup/
+   git checkout -- src/config wrangler.jsonc && git pull
+   npm ci && npm run config:migrate ../dokploy-cm-backup
+   ```
+   O `config:migrate` gera o `infra.config.json` com os projetos como `dokploy:<nome>` e **mantém o nome do Worker**.
+2. Acrescente os projetos `cf:*` e `hostinger:*` (veja o exemplo), rode o spec, as keys e o passo 6.
+3. Troque o servidor no Claude Code:
+   ```bash
+   claude mcp remove dokploy-cm
+   claude mcp add --scope user --transport http infra-cm https://mcp.seu-dominio.com/mcp
+   claude mcp login infra-cm
+   ```
+
+Mudanças que o agente percebe: aliases com provedor (`dokploy:medgap`), paths com prefixo (`/dokploy/project.all`)
+e escrita pela tool `execute_write`. A skill `codemode-mcp` já ensina o formato novo.
 
 ## Skills para agentes
 
-As tools dizem **o que** o agente pode chamar. As skills de [`skills/`](skills/) dizem **quando e como** chamar.
-Estão no formato Agent Skills (`SKILL.md` + arquivos de apoio), que o Claude Code, o Cursor, o Copilot e outros
-agentes leem. O texto delas está em inglês, para valer em qualquer marketplace.
+As tools dizem **o que** o agente pode chamar. As skills de [`skills/`](skills/) dizem **quando e como**. Estão no
+formato Agent Skills, em inglês, para valer em qualquer marketplace.
 
 | Skill | Para quê |
 |---|---|
-| [`codemode-mcp`](skills/codemode-mcp/SKILL.md) | usar o servidor: achar o projeto em `x-projects`, buscar no spec antes de chamar, fazer o trabalho num `execute` só, parar e pedir aprovação em operação destrutiva, ler as mensagens de erro |
-| [`codemode-mcp-deploy`](skills/codemode-mcp-deploy/SKILL.md) | montar e publicar o servidor para outra API, em etapas com confirmação, sem tocar em key; traz um verificador de config (`scripts/check-config.mjs`, só lê arquivos locais) e o guia de APIs REST |
-
-Instalar no Claude Code (todas as sessões do usuário):
+| [`codemode-mcp`](skills/codemode-mcp/SKILL.md) | usar o servidor: achar o projeto, buscar antes de chamar, ler com `execute`, escrever com `execute_write`, pedir aprovação, entender os erros; referências de Dokploy, Cloudflare e Hostinger |
+| [`codemode-mcp-deploy`](skills/codemode-mcp-deploy/SKILL.md) | instalar ou migrar em etapas com confirmação, sem tocar em key; traz o verificador `scripts/check-config.mjs` |
 
 ```bash
-mkdir -p ~/.claude/skills
-cp -r skills/codemode-mcp skills/codemode-mcp-deploy ~/.claude/skills/
-```
-
-Validar e gerar os `.zip` (pasta da skill na raiz do zip, como pedem os marketplaces):
-
-```bash
+mkdir -p ~/.claude/skills && cp -r skills/codemode-mcp skills/codemode-mcp-deploy ~/.claude/skills/
 npm run skills:check   # frontmatter, links, tipos de arquivo, nada parecido com credencial
-npm run skills:pack    # gera dist/skills/<nome>.zip (precisa do comando zip)
+npm run skills:pack    # dist/skills/<nome>.zip (precisa do comando zip)
 ```
-
-O verificador da skill de implantação também confere a config para APIs REST: métodos que o spec usa,
-`pathPattern`, `authPrefix` e o formato da tabela. Detalhes em
-[`skills/codemode-mcp-deploy/references/rest-apis.md`](skills/codemode-mcp-deploy/references/rest-apis.md).
-
-## Como funciona uma chamada
-
-1. O Claude Code chama `execute` com um trecho de JavaScript.
-2. O Access confere o login; o Worker revalida o JWT.
-3. O código roda num Dynamic Worker sem rede. Cada `codemode.request()` volta para o Worker.
-4. O Worker valida `project` e `path`, classifica a operação e aplica o modo:
-   `readonly` só lê; `readwrite` lê e escreve; `destructive` vira um plano com `approvalId`.
-5. A key sai do Secrets Store e vai no header. A resposta tem os campos sensíveis redigidos.
-6. Uma linha de auditoria vai para os Workers Logs (filtre por `audit`).
 
 ## Estrutura
 
-| Pasta | Conteúdo |
+| Caminho | Conteúdo |
 |---|---|
-| `src/config/` | `api.ts` (a sua API) e `projects.ts` (aliases, keys, modos) |
-| `src/auth/access.ts` | validação do JWT do Access |
-| `src/upstream/client.ts` | validação, limites, chamada à API, redação |
-| `src/policy/` | classificação, política e aprovações (Durable Object) |
-| `src/index.ts` | servidor MCP (`openApiMcpServer` + `approve`) e auditoria |
-| `scripts/` | `trim-spec`, `classify` + `policy-rules`, `smoke` (testa o MCP contra `wrangler dev --remote`) e `skills` (valida e empacota) |
-| `skills/` | skills de agente: uso do servidor e implantação |
-| `docs/` | diagrama de arquitetura (feito com archify) |
+| `infra.config.example.json` | modelo da configuração da instalação |
+| `src/config/` | validação (zod) e carga do `infra.config.json` |
+| `src/providers/` | Dokploy, Cloudflare e Hostinger: prefixo, autenticação, paths, campos sensíveis, escopo |
+| `src/policy/` | classificação, recusas fixas, escopo, limite de taxa e aprovações (Durable Objects) |
+| `src/core/request.ts` | a sequência de checagens de cada chamada |
+| `src/mcp/` | servidor MCP (4 tools) e o código do sandbox |
+| `src/upstream/client.ts` | chamada à API, limites, redação, moldura de texto não confiável |
+| `spec/` | spec unificado, versões das fontes (`sources.json`) e o spec do Dokploy embutido |
+| `scripts/` | `spec-pull`, `build-spec`, `classify` + `policy-rules`, `migrate-config`, `render-wrangler`, `smoke`, `skills` |
+| `ops/` | sincronização OpenBao → Secrets Store e a unit/timer systemd |
+| `skills/` | skills de agente: uso e implantação |
 
 ## Limites conhecidos
 
 - **Code Mode é experimental** e o Workers VPC está em beta; as APIs podem mudar.
-- A resposta final do `execute` é cortada em ~6 mil tokens: filtre no código, não no modelo.
-- O Worker Loader aceita até 4 Dynamic Workers simultâneos por requisição.
-- Status como `done` vêm da API, não garantem que o serviço está no ar.
+- A resposta final de uma execução é cortada em ~6 mil tokens: filtre no código.
+- O spec do Dokploy embutido é o da v0.30; rode `npm run spec:pull` para usar o da sua instância (a v0.32 trocou
+  endpoints de monitoramento).
+- Leituras de listas (por exemplo, todas as zonas da conta) não têm escopo: devolvem o que o token enxerga. Use
+  tokens limitados às zonas do projeto.
+- Status como `done` vem da API e não garante que o serviço está no ar.
 
 ## Licença
 

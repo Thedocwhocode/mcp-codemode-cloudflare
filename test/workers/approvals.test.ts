@@ -3,7 +3,7 @@ import { env } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
 import { consumeApproval, createApproval, type Plan } from '../../src/policy/approvals';
 
-const plan: Plan = { project: 'exemplo', method: 'POST', path: '/application.delete', body: { applicationId: 'x' } };
+const plan: Plan = { project: 'dokploy:exemplo', method: 'POST', path: '/dokploy/application.delete', body: { applicationId: 'x' } };
 
 describe('aprovações', () => {
   it('executa uma vez só', async () => {

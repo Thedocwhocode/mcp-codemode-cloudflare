@@ -1,0 +1,23 @@
+{
+  "providers": {
+    "dokploy": { "baseUrl": "http://127.0.0.1/api", "via": "vpc" },
+    "cf": { "baseUrl": "https://api.cloudflare.com/client/v4" },
+    "hostinger": { "baseUrl": "https://developers.hostinger.com" }
+  },
+  "projects": {
+    "dokploy:exemplo": { "keyBinding": "KEY_EXEMPLO", "mode": "readwrite", "description": "Projeto de exemplo" },
+    "dokploy:leitura": { "keyBinding": "KEY_LEITURA", "mode": "readonly", "description": "Projeto só de leitura" },
+    "cf:conta": {
+      "keyBinding": "KEY_CF",
+      "mode": "readwrite",
+      "description": "Conta Cloudflare de teste",
+      "scope": { "account_id": ["acc1"], "zone_id": ["zone1"] }
+    },
+    "hostinger:vps": {
+      "keyBinding": "KEY_HOSTINGER",
+      "mode": "readwrite",
+      "description": "VPS de teste",
+      "scope": { "virtualMachineId": ["101"], "domain": ["exemplo.com"] }
+    }
+  }
+}
