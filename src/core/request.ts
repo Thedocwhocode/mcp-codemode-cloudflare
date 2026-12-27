@@ -34,11 +34,11 @@ export function check(env: CoreEnv & UpstreamEnv, req: ProjectRequest, tier: Tie
   try {
     routed = routePath(req.path);
   } catch (e) {
-    throw new RequestError(e instanceof RouteError ? e.message : 'path inválido');
+    throw new RequestError(e instanceof RouteError ? e.message : 'path inválido', 'path sem prefixo de provedor');
   }
   const { provider, inner } = routed;
   if (provider.id !== project.provider) {
-    throw new RequestError(`"${alias}" é um projeto ${PROVIDER_LABEL[project.provider]}; o path ${req.path} é do ${provider.label}`);
+    throw new RequestError(`"${alias}" é um projeto ${PROVIDER_LABEL[project.provider]}; o path ${req.path} é do ${provider.label}`, 'path de outro provedor');
   }
   validatePath(provider, inner);
   if (!(provider.methods as readonly string[]).includes(req.method)) {

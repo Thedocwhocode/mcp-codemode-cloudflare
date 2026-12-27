@@ -20,7 +20,7 @@
   "infra": {
     "file": "spec/sources/infra.json",
     "version": "1",
-    "sha256": "f28ce6084f11652e",
+    "sha256": "935db589cdb9ab91",
     "operations": 2
   }
 }

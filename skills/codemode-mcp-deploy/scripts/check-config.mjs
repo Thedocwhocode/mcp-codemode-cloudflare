@@ -130,7 +130,7 @@ if (cfg) {
     if (unknown.length) fail(`services["${id}"]: unknown permission ${unknown.join(', ')}`);
     if (!id.endsWith('.access')) warn(`services["${id}"]: an Access service token Client ID normally ends in ".access"`);
   }
-  if (cfg.events?.dokploy && !services.some(([, perms]) => perms.includes?.('events:dokploy'))) {
+  if (cfg.events?.dokploy && !services.some(([, perms]) => Array.isArray(perms) && perms.includes('events:dokploy'))) {
     fail('events.dokploy is on, but no service token has "events:dokploy" in services: every webhook would get 403');
   }
   if (cfg.events?.cloudflare) warn('events.cloudflare is on: /events/cloudflare must be the only public path override in Access');

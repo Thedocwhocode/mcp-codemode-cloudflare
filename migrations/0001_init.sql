@@ -10,7 +10,7 @@ CREATE TABLE events (
   estado TEXT NOT NULL CHECK (estado IN ('firing', 'resolved', 'info')),
   gravidade TEXT NOT NULL CHECK (gravidade IN ('erro', 'aviso', 'info')),
   alvo TEXT,                    -- aplicação, banco ou servidor
-  fingerprint TEXT NOT NULL,    -- mesmo problema = mesmo fingerprint
+  fingerprint TEXT NOT NULL,    -- SHA-256 do que identifica o problema
   titulo TEXT NOT NULL,         -- texto externo, cortado
   texto TEXT NOT NULL,          -- texto externo, cortado
   link TEXT,
@@ -18,6 +18,7 @@ CREATE TABLE events (
 );
 CREATE INDEX events_projeto ON events (projeto, id);
 CREATE INDEX events_fingerprint ON events (fingerprint, id);
+CREATE INDEX events_estado ON events (estado, id);
 
 -- Só campos da lista permitida (src/audit.ts): nunca argumentos nem respostas.
 CREATE TABLE audit (
@@ -34,3 +35,4 @@ CREATE TABLE audit (
   ms INTEGER
 );
 CREATE INDEX audit_projeto ON audit (projeto, id);
+CREATE INDEX audit_status ON audit (status, id);

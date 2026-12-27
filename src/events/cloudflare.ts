@@ -38,8 +38,11 @@ export function fromCloudflare(body: unknown): InfraEvent | null {
     estado,
     gravidade: estado === 'firing' ? 'erro' : estado === 'info' && p.alert_type ? 'aviso' : 'info',
     alvo: null,
-    // O correlation_id liga o fim ao começo do mesmo alerta; sem ele, vale a política.
-    fingerprint: JSON.stringify(['cloudflare', tipo, clip(p.alert_correlation_id ?? p.policy_id, 80)]),
+    // O correlation_id liga o fim ao começo do mesmo alerta. Sem ele, entram nome e texto: um alerta pode ficar aberto
+    // a mais, mas o fim de um nunca encerra outro.
+    identidade: p.alert_correlation_id
+      ? [p.alert_type ?? '', 'id', p.alert_correlation_id]
+      : [p.alert_type ?? '', 'texto', p.policy_id ?? '', p.name ?? '', p.text],
     titulo: clip(p.name ?? p.policy_name, 200) || 'Cloudflare',
     texto: clip(p.text, 500),
     link: null,

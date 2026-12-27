@@ -123,7 +123,8 @@ async () => codemode.request({ project: "infra:central", method: "GET", path: "/
 ```
 
 - `/infra/events`: failed and successful builds, backups, Cloudflare alerts. Filters: `project`, `source`, `type`, `state`, `since`, `until`, `limit`, `cursor`.
-- Same `fingerprint` = same problem. A `firing` event is over only if a later event with that fingerprint is `resolved`.
+- Same `fingerprint` = same problem. A `firing` event is over if a later event with that fingerprint is `resolved`.
+- Cloudflare alerts without a correlation ID may never get a matching `resolved`. Before saying one is still open, check the current state in the Cloudflare API.
 - The build error text is not stored. Follow up with the Dokploy deployment logs.
 - `/infra/audit`: who ran what through this server, with the result. Filters: `project`, `status`, `since`, `until`, `limit`, `cursor`.
 - No events does not prove that nothing happened: webhooks may be off. Check the provider too.

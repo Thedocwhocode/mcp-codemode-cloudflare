@@ -2,9 +2,10 @@ import { createExecutionContext, waitOnExecutionContext } from 'cloudflare:test'
 import { env } from 'cloudflare:workers';
 import { exportJWK, generateKeyPair, SignJWT } from 'jose';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { auditor } from '../../src/audit';
+import { auditor, outcome } from '../../src/audit';
 import { check } from '../../src/core/request';
 import worker, { type Env } from '../../src/index';
+import type { ProjectRequest } from '../../src/upstream/client';
 
 const TEAM = 'teste.cloudflareaccess.com';
 const AUD = 'aud-de-teste';
@@ -145,7 +146,20 @@ describe('eventos do Dokploy', { timeout: 30_000 }, () => {
   it('dokployProject liga um nome diferente do alias; nome desconhecido grava sem projeto', async () => {
     await dokploy({ ...buildError, projectName: 'Minha Leitura' });
     await dokploy({ ...buildError, projectName: 'Leitura' });
-    expect((await rows()).map((r) => r.projeto)).toEqual(['dokploy:leitura', null]);
+    // Sem alias, o nome do projeto no Dokploy fica visível em "alvo".
+    expect((await rows()).map((r) => [r.projeto, r.alvo])).toEqual([['dokploy:leitura', 'api'], [null, 'Leitura/api']]);
+  });
+  it('nomes longos que só diferem no fim são eventos e problemas diferentes', async () => {
+    const longo = 'a'.repeat(200);
+    for (const campo of ['applicationName', 'projectName']) {
+      await env.DB.prepare('DELETE FROM events').run();
+      await dokploy({ ...buildError, [campo]: `${longo}x` });
+      expect(await (await dokploy({ ...buildError, [campo]: `${longo}y` })).json()).toEqual({ resultado: 'gravado' });
+      expect(await (await dokploy({ ...buildError, [campo]: `${longo}y` })).json()).toEqual({ resultado: 'repetido' });
+      const [a, b] = await rows();
+      expect(a?.fingerprint).not.toBe(b?.fingerprint);
+      expect(String(a?.alvo).length).toBeLessThanOrEqual(120);
+    }
   });
   it('link que não é http(s) é descartado', async () => {
     await dokploy({ ...buildError, buildLink: 'javascript:alert(1)' });
@@ -184,6 +198,17 @@ describe('eventos da Cloudflare', { timeout: 30_000 }, () => {
     expect(a?.fingerprint).toBe(b?.fingerprint);
     expect(JSON.stringify([a, b])).not.toContain('data-nao-grava');
   });
+  it('sem alert_correlation_id, alertas diferentes não se confundem (um não encerra o outro)', async () => {
+    const semId = { ...tunnel, alert_correlation_id: undefined };
+    await cloudflare({ ...semId, text: 'Tunnel x is down', alert_event: 'ALERT_STATE_EVENT_START' });
+    await cloudflare({ ...semId, text: 'Tunnel y is healthy', alert_event: 'ALERT_STATE_EVENT_END' });
+    await cloudflare({ ...semId, policy_id: undefined, text: 'Tunnel x is down', alert_event: 'ALERT_STATE_EVENT_START' });
+    expect(new Set((await rows()).map((r) => r.fingerprint)).size).toBe(3);
+  });
+  it('entrega sem data da fonte é gravada a cada vez (não dá para saber se repetiu)', async () => {
+    for (let i = 0; i < 2; i++) await cloudflare({ text: 'Hello World!' });
+    expect(await count()).toBe(2);
+  });
   it('teste só com texto é aceito; conta desconhecida fica sem projeto', async () => {
     expect((await cloudflare({ text: 'Hello World!' })).status).toBe(200);
     await cloudflare({ ...tunnel, account_id: 'outra' });
@@ -211,6 +236,13 @@ describe('histórico', { timeout: 30_000 }, () => {
     expect((await call('/api/events?limit=0', { who: pessoa })).status).toBe(400);
     expect(await count()).toBe(1);
   });
+  it.each([
+    ['events', 'estado', 'events_estado'],
+    ['audit', 'status', 'audit_status'],
+  ])('filtro de %s só por %s usa índice', async (table, column, index) => {
+    const { results } = await env.DB.prepare(`EXPLAIN QUERY PLAN SELECT id FROM ${table} WHERE ${column} = ? ORDER BY id DESC LIMIT 20`).bind('x').all();
+    expect(JSON.stringify(results)).toContain(index);
+  });
   it('/infra não aceita escrita nem projeto de outro provedor', () => {
     expect(() => check(testEnv as never, { project: 'infra:central', method: 'POST', path: '/infra/events' }, 'write')).toThrow(/aceita os métodos GET/);
     expect(() => check(testEnv as never, { project: 'dokploy:exemplo', method: 'GET', path: '/infra/audit' }, 'read')).toThrow(/é do infra-cm/);
@@ -229,15 +261,36 @@ describe('auditoria no D1', { timeout: 30_000 }, () => {
   it('grava só os campos da lista, sem query string', async () => {
     const pending: Promise<unknown>[] = [];
     auditor(env.DB, (p) => pending.push(p))({
-      user: 'pessoa@exemplo.com', tool: 'execute', project: 'dokploy:exemplo', op: 'GET /dokploy/a.b?token=segredo', status: 'recusado', motivo: '"path" inválido: "/a.b?token=segredo"', ms: 3,
+      user: 'pessoa@exemplo.com', tool: 'execute', project: 'dokploy:exemplo', op: 'GET /dokploy/a.b?token=segredo', status: 'recusado', ms: 3,
       ...({ body: 'argumento-secreto' } as object),
     });
     await Promise.all(pending);
     const row = await env.DB.prepare('SELECT * FROM audit').first();
-    expect(row).toMatchObject({ usuario: 'pessoa@exemplo.com', tool: 'execute', op: 'GET /dokploy/a.b?…', status: 'recusado', ms: 3 });
+    expect(row).toMatchObject({ usuario: 'pessoa@exemplo.com', tool: 'execute', op: 'GET /dokploy/a.b…', status: 'recusado', ms: 3 });
     expect(JSON.stringify(row)).not.toMatch(/segredo|argumento-secreto/);
     const res = (await (await call('/api/audit?status=recusado', { who: pessoa })).json()) as { audit: unknown[] };
     expect(res.audit).toHaveLength(1);
+  });
+  it.each<[string, Record<string, unknown>, string | null, string, string, RegExp]>([
+    ['query entre aspas', { path: '/dokploy/project.all?token="SEGREDO"' }, 'dokploy:exemplo', 'GET /dokploy/project.all…', 'path inválido', /SEGREDO/],
+    ['query com espaço', { path: '/dokploy/project.all?q=a SEGREDO' }, 'dokploy:exemplo', 'GET /dokploy/project.all…', 'path inválido', /SEGREDO/],
+    ['argumento sem "?"', { path: '/dokploy/project.all;token=SEGREDO' }, 'dokploy:exemplo', 'GET /dokploy/project.all…', 'path inválido', /SEGREDO/],
+    ['path sem prefixo', { path: 'token=SEGREDO' }, 'dokploy:exemplo', 'inválida', 'path sem prefixo de provedor', /SEGREDO/],
+    ['path de outro provedor', { path: '/cf/zones?token=SEGREDO' }, 'dokploy:exemplo', 'GET /cf/zones…', 'path de outro provedor', /SEGREDO/],
+    ['projeto inventado', { project: 'SEGREDO', path: '/dokploy/project.all' }, 'desconhecido', 'GET /dokploy/project.all', 'projeto inválido', /SEGREDO/],
+    ['método inventado', { method: 'SEGREDO', path: '/dokploy/project.all' }, 'dokploy:exemplo', 'inválida', 'Dokploy aceita os métodos GET, POST', /GET, POST/],
+    ['filtro inventado', { project: 'infra:central', path: '/infra/events', query: { SEGREDO: 1 } }, 'infra:central', 'GET /infra/events', 'filtro inválido', /SEGREDO/],
+  ])('recusa por %s: o texto do modelo não entra no D1 nem no log, e o modelo vê a mensagem inteira', async (_, over, projeto, op, motivo, message) => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const req = { project: 'dokploy:exemplo', method: 'GET', ...over } as ProjectRequest;
+    const e = await (async () => check(testEnv as never, req, 'read').run())().catch((err: unknown) => err);
+    expect((e as Error).message).toMatch(message);
+    const pending: Promise<unknown>[] = [];
+    auditor(env.DB, (p) => pending.push(p))({ user: 'u', tool: 'execute', project: req.project, op: `${req.method} ${req.path}`, ...outcome(e) });
+    await Promise.all(pending);
+    const row = await env.DB.prepare('SELECT * FROM audit').first();
+    expect(row).toMatchObject({ projeto, op, motivo, status: 'recusado' });
+    expect(JSON.stringify([row, log.mock.calls])).not.toContain('SEGREDO');
   });
   it('falha do D1 não derruba a operação e o log guarda a linha', async () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});

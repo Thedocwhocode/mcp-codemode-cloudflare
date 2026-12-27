@@ -16,7 +16,18 @@ export interface ProjectRequest {
   body?: unknown;
 }
 
-export class RequestError extends Error {}
+/**
+ * Recusa com uma mensagem para o modelo. A auditoria grava o `motivo`: quando a mensagem repete texto ainda não
+ * validado (projeto, path, filtro), passe um motivo fixo, para esse texto não ir ao log nem ao banco.
+ */
+export class RequestError extends Error {
+  constructor(
+    message: string,
+    readonly motivo: string = message,
+  ) {
+    super(message);
+  }
+}
 
 /** Erro devolvido pela API do provedor: a mensagem pode conter texto da API, então a auditoria grava só o status. */
 export class UpstreamError extends RequestError {
@@ -32,14 +43,14 @@ export function resolveProject(alias: unknown): [string, Project] {
   // Object.hasOwn: um alias como "constructor" ou "__proto__" não pode achar algo herdado do protótipo.
   const project = typeof alias === 'string' && Object.hasOwn(PROJECTS, alias) ? PROJECTS[alias] : undefined;
   if (!project) {
-    throw new RequestError(`"project" inválido: ${JSON.stringify(alias)}. Válidos: ${Object.keys(PROJECTS).join(', ')}`);
+    throw new RequestError(`"project" inválido: ${JSON.stringify(alias)}. Válidos: ${Object.keys(PROJECTS).join(', ')}`, 'projeto inválido');
   }
   return [alias as string, project];
 }
 
 export function validatePath(provider: Provider, inner: unknown): string {
   if (typeof inner !== 'string' || !provider.pathPattern.test(inner)) {
-    throw new RequestError(`"path" inválido para ${provider.label}: ${JSON.stringify(inner)}`);
+    throw new RequestError(`"path" inválido para ${provider.label}: ${JSON.stringify(inner)}`, 'path inválido');
   }
   return inner;
 }

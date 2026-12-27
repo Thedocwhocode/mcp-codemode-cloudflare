@@ -30,7 +30,8 @@ function parse<T extends z.ZodType>(schema: T, query: unknown): z.infer<T> {
   const given = Object.fromEntries(Object.entries(query ?? {}).filter(([, v]) => v !== undefined));
   const parsed = schema.safeParse(given);
   if (parsed.success) return parsed.data;
-  throw new RequestError(`filtro inválido: ${parsed.error.issues.map((i) => `${i.path.join('.') || 'query'}: ${i.message}`).join('; ').slice(0, 300)}`);
+  const issues = parsed.error.issues.map((i) => `${i.path.join('.') || 'query'}: ${i.message}`).join('; ');
+  throw new RequestError(`filtro inválido: ${issues.slice(0, 300)}`, 'filtro inválido');
 }
 
 /** Mais recentes primeiro. Nomes de coluna são fixos aqui; todo valor vai por bind. */

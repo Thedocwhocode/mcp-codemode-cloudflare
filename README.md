@@ -48,7 +48,7 @@ que valida a chamada, aplica a política e injeta a key. **A key nunca chega ao 
 3. A key sai do Secrets Store e vai no header. Campos sensíveis voltam `[REDACTED]`. Texto bruto (logs) volta
    entre marcadores `«dados-não-confiáveis …»`, para o modelo tratar como dado, não como instrução.
 4. Uma linha de auditoria vai para os Workers Logs e para o D1: quem, projeto, operação, classe, resultado e motivo. Nunca
-   argumentos nem respostas.
+   argumentos nem respostas: num pedido recusado, o path é cortado no primeiro caractere inválido.
 
 ## Memória: eventos e auditoria
 
@@ -64,8 +64,10 @@ Um banco D1 guarda o que aconteceu (`events`) e quem fez o quê (`audit`). As ro
 O agente lê o mesmo histórico com `execute`: projeto `infra:central`, paths `/infra/events` e `/infra/audit`. Filtros:
 `project`, `since`, `until`, `limit` (até 100), `cursor`; nos eventos, também `source`, `type` e `state`; na auditoria, `status`.
 
-- Problema e recuperação têm o mesmo `fingerprint`: `firing` abre, `resolved` encerra.
-- A mesma entrega repetida é gravada uma vez só.
+- Problema e recuperação têm o mesmo `fingerprint`: `firing` abre, `resolved` encerra. Exceção: alerta da Cloudflare sem
+  `alert_correlation_id` só casa se nome e texto forem iguais; se não casar, fica aberto, e o estado real está na API.
+- Entrega repetida é gravada uma vez só, desde que a fonte mande a data. Sem data (como no teste da Cloudflare), cada
+  entrega vira um registro.
 - O `errorMessage` do Dokploy **não** é gravado (log de build pode trazer segredo); fica o link do build.
 - Título e texto dos eventos são externos: saem entre os marcadores `«dados-não-confiáveis …»`.
 - Se o D1 cair, as operações continuam e a auditoria fica nos Workers Logs.
@@ -208,6 +210,7 @@ e o ID em `deploy.dokployVpcServiceId`.
 npm run config:render                                              # gera wrangler.local.jsonc (fora do git)
 node skills/codemode-mcp-deploy/scripts/check-config.mjs .         # só lê arquivos locais
 npm run typecheck && npm test
+npm run deploy -- --dry-run                                        # monta o pacote sem publicar nem tocar no banco
 npm run deploy                                                     # migrações do D1 e deploy (wrangler.local.jsonc)
 curl -i https://mcp.seu-dominio.com/mcp                            # sem login: 401 do Access
 ```
@@ -292,7 +295,7 @@ npm run skills:pack    # dist/skills/<nome>.zip (precisa do comando zip)
 | `migrations/` | tabelas do D1 |
 | `src/upstream/client.ts` | chamada à API, limites, redação, moldura de texto não confiável |
 | `spec/` | spec unificado, versões das fontes (`sources.json`) e o spec do Dokploy embutido |
-| `scripts/` | `spec-pull`, `build-spec`, `classify` + `policy-rules`, `migrate-config`, `render-wrangler`, `smoke`, `skills` |
+| `scripts/` | `spec-pull`, `build-spec`, `classify` + `policy-rules`, `migrate-config`, `render-wrangler`, `deploy`, `smoke`, `skills` |
 | `ops/` | sincronização OpenBao → Secrets Store e a unit/timer systemd |
 | `skills/` | skills de agente: uso e implantação |
 

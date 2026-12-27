@@ -1,4 +1,5 @@
 // Auditoria: uma linha por chamada, no Workers Logs e no D1. Só os campos desta lista, nunca argumentos nem respostas.
+import { PROJECTS } from './config/load';
 import { RequestError, UpstreamError } from './upstream/client';
 
 export interface AuditEntry {
@@ -17,12 +18,19 @@ export type Audit = (entry: AuditEntry) => void;
 /** Resultado de uma falha para a auditoria. Erro da API vira só "upstream_<status>": o texto dela nunca vai ao log. */
 export function outcome(e: unknown): { status: 'recusado' | 'erro'; motivo: string } {
   if (e instanceof UpstreamError) return { status: 'erro', motivo: `upstream_${e.status}` };
-  if (e instanceof RequestError) return { status: 'recusado', motivo: e.message.slice(0, 200) };
+  if (e instanceof RequestError) return { status: 'recusado', motivo: e.motivo.slice(0, 200) };
   return { status: 'erro', motivo: 'falha' };
 }
 
-// Numa recusa, projeto e path ainda são texto do modelo: sem query string (é argumento) e com tamanho limitado.
-const clean = (v: unknown, max: number) => (v === undefined || v === null ? undefined : String(v).replace(/\?[^\s"]*/g, '?…').slice(0, max));
+// Numa recusa, projeto e operação ainda são texto do modelo e podem trazer argumentos: só passa o que tem forma conhecida.
+const knownProject = (v: unknown) => (v === undefined || v === null ? undefined : typeof v === 'string' && Object.hasOwn(PROJECTS, v) ? v : 'desconhecido');
+
+/** "GET /dokploy/a.b?token=x" → "GET /dokploy/a.b…": método conhecido e o path até o primeiro caractere que um path não tem. */
+function safeOp(v: string | undefined): string | undefined {
+  if (v === undefined) return undefined;
+  const m = /^((?:GET|POST|PUT|PATCH|DELETE) \/[A-Za-z0-9._~/-]+)(.?)/s.exec(v);
+  return m?.[1] ? `${m[1].slice(0, 200)}${m[2] ? '…' : ''}` : 'inválida';
+}
 
 /**
  * Grava no log na hora e no D1 em segundo plano. Se o D1 falhar, a operação segue e o log guarda o registro:
@@ -35,11 +43,11 @@ export function auditor(db: D1Database, waitUntil: (p: Promise<unknown>) => void
       user: entry.user,
       tool: entry.tool,
       execute: entry.execute,
-      project: clean(entry.project, 60),
-      op: clean(entry.op, 200),
+      project: knownProject(entry.project),
+      op: safeOp(entry.op),
       cls: entry.cls,
       status: entry.status,
-      motivo: clean(entry.motivo, 200),
+      motivo: entry.motivo,
       ms: entry.ms,
     };
     console.log(JSON.stringify({ audit: 'infra-cm', ...row }));

@@ -49,17 +49,20 @@ export function fromDokploy(body: unknown): InfraEvent | null {
   const p = parsed.data;
   const tipo = kind(p);
   const failed = p.status === 'error' || p.status === 'alert';
-  const alvo = clip([p.applicationName, p.databaseName ?? p.volumeName].filter(Boolean).join('/') || p.serverName, 120) || null;
+  const projeto = dokployAlias(p.projectName);
+  const recurso = p.databaseName ?? p.volumeName;
+  // Projeto sem alias aparece pelo nome no alvo.
+  const alvo = [projeto ? '' : p.projectName, p.applicationName, recurso].filter(Boolean).join('/') || p.serverName;
   // CPU e memória do mesmo servidor são problemas diferentes.
-  const detail = tipo === 'server-threshold' ? clip(p.type, 40) : '';
+  const limite = tipo === 'server-threshold' ? [p.serverName ?? '', p.type ?? ''] : [];
   return {
     fonte: 'dokploy',
-    projeto: dokployAlias(p.projectName),
+    projeto,
     tipo,
     estado: failed ? 'firing' : RECOVERS.has(tipo) && p.status === 'success' ? 'resolved' : 'info',
     gravidade: p.status === 'error' ? 'erro' : p.status === 'alert' || tipo === 'dokploy-restart' ? 'aviso' : 'info',
-    alvo,
-    fingerprint: JSON.stringify(['dokploy', tipo, clip(p.projectName, 120), alvo, detail]),
+    alvo: clip(alvo, 120) || null,
+    identidade: [tipo, p.projectName ?? '', p.applicationName ?? '', recurso ?? '', ...limite],
     titulo: clip(p.title, 200),
     texto: clip(p.message, 500),
     link: safeLink(p.buildLink),

@@ -9,7 +9,7 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "spec:classify": "node scripts/classify.mjs",
-    "deploy": "node scripts/render-wrangler.mjs && wrangler d1 migrations apply DB --remote -c wrangler.local.jsonc && wrangler deploy -c wrangler.local.jsonc",
+    "deploy": "node scripts/deploy.mjs",
     "smoke": "node scripts/smoke.mjs",
     "skills:check": "node scripts/skills.mjs check",
     "skills:pack": "node scripts/skills.mjs pack",
