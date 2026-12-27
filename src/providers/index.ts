@@ -44,7 +44,8 @@ export const PROVIDERS: Readonly<Record<ProviderId, Provider>> = {
     pathPattern: PATH_PATTERNS.rpc,
     authHeader: 'x-api-key',
     authPrefix: '',
-    sensitiveFields: new RegExp(`^(env|buildArgs|buildSecrets|composeFile|.*(${COMMON_SENSITIVE}))$`, 'i'),
+    // headers e webhookUrl: destinos de notificação (o segredo do nosso próprio webhook mora em headers).
+    sensitiveFields: new RegExp(`^(env|buildArgs|buildSecrets|composeFile|headers|webhookUrl|.*(${COMMON_SENSITIVE}))$`, 'i'),
     scopeParams: [],
     keyScoped: true,
     perMinute: 600,
@@ -81,6 +82,22 @@ export const PROVIDERS: Readonly<Record<ProviderId, Provider>> = {
     baseUrl: () => CONFIG.providers.hostinger?.baseUrl ?? 'https://developers.hostinger.com',
     useVpc: () => false,
   },
+  // Histórico do próprio infra-cm: lido do D1 em src/core/request.ts, nunca por HTTP.
+  infra: {
+    id: 'infra',
+    prefix: '/infra',
+    label: 'infra-cm',
+    methods: ['GET'],
+    pathPattern: PATH_PATTERNS.rest,
+    authHeader: '',
+    authPrefix: '',
+    sensitiveFields: /(?!)/,
+    scopeParams: [],
+    keyScoped: true,
+    perMinute: Infinity,
+    baseUrl: () => '',
+    useVpc: () => false,
+  },
 };
 
 /** "/cf/zones/abc" → { provider: cf, inner: "/zones/abc" }. Lança com uma mensagem útil se faltar o prefixo. */
@@ -91,7 +108,7 @@ export function routePath(path: unknown): { provider: Provider; inner: string } 
     }
   }
   throw new RouteError(
-    `"path" sem prefixo de provedor: ${JSON.stringify(path)}. Use /dokploy/…, /cf/… ou /hostinger/… (ex.: "/dokploy/project.all")`,
+    `"path" sem prefixo de provedor: ${JSON.stringify(path)}. Use /dokploy/…, /cf/…, /hostinger/… ou /infra/… (ex.: "/dokploy/project.all")`,
   );
 }
 

@@ -1,4 +1,12 @@
-import { describe, expect, it } from 'vitest';
+// @ts-expect-error sem @types/node (os tipos do projeto são os do Workers)
+import { spawnSync } from 'node:child_process';
+// @ts-expect-error sem @types/node (os tipos do projeto são os do Workers)
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+// @ts-expect-error sem @types/node (os tipos do projeto são os do Workers)
+import { tmpdir } from 'node:os';
+// @ts-expect-error sem @types/node (os tipos do projeto são os do Workers)
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 // @ts-expect-error módulo .mjs sem tipos
 import { parseJsonc } from '../scripts/lib/jsonc.mjs';
 // @ts-expect-error módulo .mjs sem tipos
@@ -24,6 +32,20 @@ describe('parseJsonc', () => {
       vars: { NOTE: 'a,}', u: 'http://x//y' },
       l: [1, 2],
     });
+  });
+});
+
+describe('esquema da configuração', () => {
+  const project = (keyBinding: string) => ({ providers: { dokploy: { baseUrl: 'http://127.0.0.1/api' } }, projects: { 'dokploy:app': { keyBinding, mode: 'readonly' } } });
+  it('webhooks e service tokens começam desligados', () => {
+    expect(configSchema.parse(project('KEY_APP'))).toMatchObject({ events: { dokploy: false, cloudflare: false }, services: {} });
+  });
+  it('keyBinding não pode tomar o lugar de um binding do Worker', () => {
+    for (const b of ['DB', 'EVENTS_CLOUDFLARE', 'ACCESS_AUD']) expect(configSchema.safeParse(project(b)).success).toBe(false);
+  });
+  it('permissão desconhecida e alias "infra:" são recusados', () => {
+    expect(configSchema.safeParse({ ...project('KEY_APP'), services: { 'x.access': ['approve'] } }).success).toBe(false);
+    expect(configSchema.safeParse({ ...project('KEY_APP'), projects: { 'infra:x': { keyBinding: 'KEY_A', mode: 'readonly' } } }).success).toBe(false);
   });
 });
 
@@ -95,5 +117,67 @@ describe('migração do dokploy-cm', () => {
     const projectsSrc = `export const PROJECTS = { ${'a'.repeat(42)}: { keyBinding: 'KEY_APP', mode: 'readonly', description: '' } };`;
     const { config } = buildConfig({ projectsSrc, apiSrc, wrangler });
     expect(configSchema.safeParse(config).success).toBe(false);
+  });
+});
+
+describe('scripts de deploy', () => {
+  let dir: string;
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'infra-cm-'));
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  // Checkout de mentira: o render e o wrangler só anotam como foram chamados.
+  function deploy(args: string[], failOn = '', listed = '✅ No migrations to apply!') {
+    const log = join(dir, 'log');
+    const fake = (name: string) => `
+      const { appendFileSync } = await import('node:fs');
+      const call = ['${name}', ...process.argv.slice(2)].join(' ');
+      appendFileSync(${JSON.stringify(log)}, call + '\\n');
+      if (call.includes('migrations list')) console.log(${JSON.stringify(listed)});
+      process.exit(${JSON.stringify(failOn)} && call.startsWith(${JSON.stringify(failOn)}) ? 3 : 0);`;
+    mkdirSync(join(dir, 'scripts'));
+    mkdirSync(join(dir, 'node_modules/wrangler/bin'), { recursive: true });
+    writeFileSync(join(dir, 'package.json'), '{"type":"module"}');
+    writeFileSync(join(dir, 'node_modules/wrangler/package.json'), '{"type":"module"}');
+    writeFileSync(join(dir, 'scripts/render-wrangler.mjs'), fake('render'));
+    writeFileSync(join(dir, 'node_modules/wrangler/bin/wrangler.js'), fake('wrangler'));
+    copyFileSync('scripts/deploy.mjs', join(dir, 'scripts/deploy.mjs'));
+    const { status } = spawnSync(process.execPath, ['scripts/deploy.mjs', ...args], { cwd: dir });
+    return { status, calls: existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n') : [] };
+  }
+  const MIGRATE = 'wrangler d1 migrations apply DB --remote -c wrangler.local.jsonc';
+  const LIST = 'wrangler d1 migrations list DB --remote -c wrangler.local.jsonc';
+  const PUBLISH = 'wrangler deploy -c wrangler.local.jsonc';
+
+  it('deploy: render, migrações e só então a publicação', () => {
+    expect(deploy(['--minify'])).toEqual({ status: 0, calls: ['render', MIGRATE, LIST, `${PUBLISH} --minify`] });
+  });
+  it('--dry-run não toca o banco remoto', () => {
+    expect(deploy(['--dry-run'])).toEqual({ status: 0, calls: ['render', `${PUBLISH} --dry-run`] });
+  });
+  it('outra grafia de dry-run é recusada antes de qualquer passo', () => {
+    for (const arg of ['--dryRun', '--no-dry-run', '--dry-run=true', '--dry-run=false']) {
+      rmSync(dir, { recursive: true, force: true });
+      mkdirSync(dir);
+      expect(deploy([arg])).toEqual({ status: 1, calls: [] });
+    }
+  });
+  it('migração que falha impede a publicação e devolve o código do erro', () => {
+    expect(deploy([], 'wrangler d1')).toEqual({ status: 3, calls: ['render', MIGRATE] });
+  });
+  it('migração recusada na pergunta do wrangler (que sai com 0) impede a publicação', () => {
+    expect(deploy([], '', 'Migrations to be applied:\n0001_init.sql')).toEqual({ status: 1, calls: ['render', MIGRATE, LIST] });
+  });
+  it('npm run deploy usa o script', () => {
+    expect(JSON.parse(readFileSync('package.json', 'utf8')).scripts.deploy).toBe('node scripts/deploy.mjs');
+  });
+
+  it('check-config: permissões null viram diagnóstico, não exceção', () => {
+    writeFileSync(join(dir, 'infra.config.json'), JSON.stringify({ events: { dokploy: true }, services: { 'x.access': null }, projects: {}, deploy: {} }));
+    const out = spawnSync(process.execPath, ['skills/codemode-mcp-deploy/scripts/check-config.mjs', dir], { encoding: 'utf8' });
+    expect(out.status).toBe(1);
+    expect(out.stdout).toMatch(/services\["x\.access"\]: unknown permission \(not a list\)/);
+    expect(out.stdout).toMatch(/no service token has "events:dokploy"/);
   });
 });

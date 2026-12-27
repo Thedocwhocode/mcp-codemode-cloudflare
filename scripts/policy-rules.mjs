@@ -60,6 +60,7 @@ function classifyProvider(path, method) {
     if (method === 'get' || method === 'head') return CF_SENSITIVE_READ.test(path) ? 'destructive' : 'read';
     return CF_WRITE.some((r) => r.test(key)) ? 'write' : 'destructive';
   }
+  if (path.startsWith('/infra/')) return method === 'get' ? 'read' : 'destructive'; // histórico: só consulta
   if (path.startsWith('/hostinger/')) {
     if (method === 'get' || method === 'head') return 'read';
     return HOSTINGER_WRITE.some((r) => r.test(key)) ? 'write' : 'destructive';

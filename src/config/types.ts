@@ -3,10 +3,18 @@
 import { z } from 'zod';
 
 export const PROVIDER_IDS = ['dokploy', 'cf', 'hostinger'] as const;
-export type ProviderId = (typeof PROVIDER_IDS)[number];
+/** Provedores externos da configuração, mais o embutido "infra" (histórico no D1). */
+export type ProviderId = (typeof PROVIDER_IDS)[number] | 'infra';
 export type Mode = 'readonly' | 'readwrite';
 
-const binding = z.string().regex(/^[A-Z][A-Z0-9_]{0,63}$/, 'binding em MAIÚSCULAS_COM_UNDERSCORE');
+// O que uma máquina (service token do Access) pode fazer. Nenhuma permissão dá acesso ao /mcp.
+export const SERVICE_PERMISSIONS = ['events:dokploy', 'api:read'] as const;
+export type ServicePermission = (typeof SERVICE_PERMISSIONS)[number];
+
+const binding = z
+  .string()
+  .regex(/^[A-Z][A-Z0-9_]{0,63}$/, 'binding em MAIÚSCULAS_COM_UNDERSCORE')
+  .refine((b) => !/^(DB|LOADER|UPSTREAM|APPROVALS|RATE_LIMITER|EVENTS_.*|ACCESS_.*)$/.test(b), 'nome de binding reservado pelo Worker');
 
 export const projectSchema = z.object({
   // Nome do binding do Secrets Store com a key deste projeto (e, no OpenBao, secret/infra-cm/<secretName>).
@@ -14,6 +22,8 @@ export const projectSchema = z.object({
   secretName: z.string().regex(/^[a-z0-9_-]{1,64}$/).optional(),
   mode: z.enum(['readonly', 'readwrite']),
   description: z.string().max(200).default(''),
+  // Só Dokploy: nome exato do projeto lá, quando o alias não é o próprio nome (liga os eventos ao projeto).
+  dokployProject: z.string().min(1).max(120).optional(),
   // IDs que este projeto pode tocar, por nome de parâmetro do path: zone_id, account_id, virtualMachineId, domain…
   scope: z.record(z.string(), z.array(z.string().min(1))).default({}),
 });
@@ -29,12 +39,16 @@ export const configSchema = z
       })
       .strict(),
     projects: z.record(z.string().regex(/^(dokploy|cf|hostinger):[a-z0-9][a-z0-9-]{0,40}$/, 'alias "provedor:nome"'), projectSchema),
-    // Só para scripts/render-wrangler.mjs (rota, Access, Secrets Store, VPC). O Worker não lê esta parte.
+    // Webhooks aceitos. Desligado = a rota não existe (404).
+    events: z.strictObject({ dokploy: z.boolean().default(false), cloudflare: z.boolean().default(false) }).default({ dokploy: false, cloudflare: false }),
+    // Service tokens do Access: Client ID ("….access") → permissões. Fora da lista = sem acesso a nada.
+    services: z.record(z.string().min(1), z.array(z.enum(SERVICE_PERMISSIONS)).min(1)).default({}),
+    // Só para scripts/render-wrangler.mjs (rota, Access, Secrets Store, D1, VPC). O Worker não lê esta parte.
     deploy: z.record(z.string(), z.unknown()).optional(),
   })
   .superRefine((cfg, ctx) => {
     for (const alias of Object.keys(cfg.projects)) {
-      const provider = alias.split(':')[0] as ProviderId;
+      const provider = alias.split(':')[0] as (typeof PROVIDER_IDS)[number];
       if (!cfg.providers[provider]) ctx.addIssue({ code: 'custom', message: `projeto "${alias}": provedor "${provider}" não está em providers` });
     }
   });

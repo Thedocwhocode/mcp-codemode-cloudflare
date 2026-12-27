@@ -184,5 +184,6 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   console.log(`Worker "${config.deploy.workerName}" mantido: o deploy substitui o dokploy-cm no mesmo lugar.`);
   if (!config.deploy.accountId) console.warn('atenção: o wrangler.jsonc antigo não tinha account_id; preencha deploy.accountId (o openbao-sync precisa dele)');
   if (storeIds.length > 1) console.warn(`atenção: ${storeIds.length} Secrets Stores diferentes; usei ${storeIds[0]}`);
-  console.log('Próximo: adicione os projetos cf:* e hostinger:* (veja infra.config.example.json) e rode npm run config:render');
+  console.log('Próximo: crie o banco (npx wrangler d1 create infra-cm), copie o database_id para deploy.d1DatabaseId e rode npm run config:render.');
+  console.log('Os projetos cf:* e hostinger:* podem entrar depois (veja infra.config.example.json).');
 }

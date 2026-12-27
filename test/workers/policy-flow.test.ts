@@ -2,7 +2,7 @@ import { env } from 'cloudflare:workers';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { check, type Tier } from '../../src/core/request';
 import { consumeApproval } from '../../src/policy/approvals';
-import { outcome } from '../../src/mcp/server';
+import { outcome } from '../../src/audit';
 import { RequestError, UpstreamError, type ProjectRequest } from '../../src/upstream/client';
 
 // APIs falsas: registram o que chegou. A key fake não pode aparecer em nenhuma saída.
@@ -14,6 +14,7 @@ const record = async (req: string | URL | Request, init?: RequestInit) => {
   return Response.json({ ok: true, apiKey: 'nao-deve-vazar' });
 };
 const fakeEnv = {
+  DB: env.DB,
   APPROVALS: env.APPROVALS,
   RATE_LIMITER: env.RATE_LIMITER,
   UPSTREAM: { fetch: record },
@@ -58,6 +59,16 @@ describe('política ponta a ponta', { timeout: 30_000 }, () => {
     expect(JSON.stringify(out)).not.toContain(FAKE_KEY);
     expect(await consumeApproval(env.APPROVALS, out.approvalId)).toMatchObject({ path: '/dokploy/application.delete' });
     expect(await consumeApproval(env.APPROVALS, out.approvalId)).toBeNull();
+  });
+
+  it('valor redigido não volta para a API (sobrescreveria o segredo de verdade)', async () => {
+    const before = calls.length;
+    for (const body of [{ webhookUrl: '[REDACTED]' }, { env: 'A=1\nB=[REDACTED]' }, { headers: [{ x: '[REDACTED]' }] }]) {
+      await expect(run({ project: 'dokploy:exemplo', method: 'POST', path: '/dokploy/notification.updateSlack', body })).rejects.toThrow(/\[REDACTED\].*omita/);
+    }
+    expect(calls.length).toBe(before);
+    await run({ project: 'dokploy:exemplo', method: 'POST', path: '/dokploy/notification.updateSlack', body: { appDeploy: true } });
+    expect(calls.length).toBe(before + 1);
   });
 
   it('path sem prefixo é recusado com o formato novo', () => {

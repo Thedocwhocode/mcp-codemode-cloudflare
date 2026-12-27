@@ -1,6 +1,7 @@
 // Um pedido do modelo (ou, nas próximas fases, de runbook/painel/n8n) passa sempre por aqui, nesta ordem:
-// projeto → rota (prefixo do provedor) → path e método → recusas fixas → política → escopo → nível da tool
+// projeto → rota (prefixo do provedor) → path e método → valor mascarado → recusas fixas → política → escopo → nível da tool
 // → modo do projeto → aprovação → limite de taxa → chamada. Qualquer falha recusa antes de tocar a API.
+import { readInfra } from '../history';
 import type { Plan, ApprovalsNamespace } from '../policy/approvals';
 import { createApproval, summarize } from '../policy/approvals';
 import { decide, matchPolicy, type OpClass } from '../policy/classify';
@@ -8,12 +9,13 @@ import { denyReason } from '../policy/deny';
 import { takeToken, type RateLimiterNamespace } from '../policy/ratelimit';
 import { scopeError } from '../policy/scope';
 import { routePath, RouteError } from '../providers';
-import { callUpstream, redact, RequestError, resolveProject, validatePath, type ProjectRequest, type UpstreamEnv } from '../upstream/client';
+import { callUpstream, redact, REDACTED, RequestError, resolveProject, validatePath, type ProjectRequest, type UpstreamEnv } from '../upstream/client';
 
 /** Nível da tool que originou o pedido: `execute` só lê; `execute_write` lê e escreve. */
 export type Tier = 'read' | 'write';
 
 export interface CoreEnv {
+  DB: D1Database;
   APPROVALS: ApprovalsNamespace;
   RATE_LIMITER?: RateLimiterNamespace;
 }
@@ -32,15 +34,19 @@ export function check(env: CoreEnv & UpstreamEnv, req: ProjectRequest, tier: Tie
   try {
     routed = routePath(req.path);
   } catch (e) {
-    throw new RequestError(e instanceof RouteError ? e.message : 'path inválido');
+    throw new RequestError(e instanceof RouteError ? e.message : 'path inválido', 'path sem prefixo de provedor');
   }
   const { provider, inner } = routed;
   if (provider.id !== project.provider) {
-    throw new RequestError(`"${alias}" é um projeto ${PROVIDER_LABEL[project.provider]}; o path ${req.path} é do ${provider.label}`);
+    throw new RequestError(`"${alias}" é um projeto ${PROVIDER_LABEL[project.provider]}; o path ${req.path} é do ${provider.label}`, 'path de outro provedor');
   }
   validatePath(provider, inner);
   if (!(provider.methods as readonly string[]).includes(req.method)) {
     throw new RequestError(`${provider.label} aceita os métodos ${provider.methods.join(', ')}`);
+  }
+  // O valor mascarado de uma leitura não pode voltar numa escrita: sobrescreveria o segredo de verdade no provedor.
+  if (JSON.stringify([req.query, req.body]).includes(REDACTED)) {
+    throw new RequestError(`o pedido contém "${REDACTED}", que é a máscara de um segredo: omita esse campo para manter o valor atual`);
   }
   const denied = denyReason(req.method, req.path);
   if (denied) throw new RequestError(`recusado sempre: ${req.method} ${req.path} (${denied})`);
@@ -73,6 +79,7 @@ export function check(env: CoreEnv & UpstreamEnv, req: ProjectRequest, tier: Tie
 export async function execute(env: CoreEnv & UpstreamEnv, alias: string, req: Omit<ProjectRequest, 'project'>): Promise<unknown> {
   const [, project] = resolveProject(alias);
   const { provider, inner } = routePath(req.path);
+  if (provider.id === 'infra') return readInfra(env.DB, inner, req.query); // histórico local: sem key nem API externa
   // O balde é da credencial real (o segredo guardado), não do binding: dois bindings podem apontar para a mesma key.
   const quota = await takeToken(env.RATE_LIMITER, `${provider.id}:${project.secretName ?? project.keyBinding.toLowerCase()}`, provider.perMinute);
   if (!quota.ok) {
@@ -81,4 +88,4 @@ export async function execute(env: CoreEnv & UpstreamEnv, alias: string, req: Om
   return callUpstream(env, provider, project, inner, req);
 }
 
-const PROVIDER_LABEL = { dokploy: 'Dokploy', cf: 'Cloudflare', hostinger: 'Hostinger' } as const;
+const PROVIDER_LABEL = { dokploy: 'Dokploy', cf: 'Cloudflare', hostinger: 'Hostinger', infra: 'infra-cm' } as const;
