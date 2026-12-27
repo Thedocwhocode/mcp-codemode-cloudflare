@@ -27,6 +27,10 @@
     { "tag": "v1", "new_sqlite_classes": ["Approvals"] },
     { "tag": "v2", "new_sqlite_classes": ["RateLimiter"] }
   ],
+  // Histórico: eventos dos webhooks e auditoria (migrations/).
+  "d1_databases": [
+    { "binding": "DB", "database_name": "infra-cm", "database_id": "00000000-0000-0000-0000-000000000000", "migrations_dir": "migrations" }
+  ],
   // Dokploy privado (atrás de um Cloudflare Tunnel): descomente com o ID do VPC Service.
   // "vpc_services": [{ "binding": "UPSTREAM", "service_id": "ID-DO-VPC-SERVICE", "remote": true }],
   // Uma entrada por projeto do infra.config.json. As keys moram no Secrets Store (copiadas do OpenBao).
@@ -34,6 +38,9 @@
     { "binding": "KEY_EXEMPLO", "store_id": "00000000000000000000000000000000", "secret_name": "api_key_exemplo" },
     { "binding": "KEY_LEITURA", "store_id": "00000000000000000000000000000000", "secret_name": "api_key_leitura" },
     { "binding": "KEY_CF", "store_id": "00000000000000000000000000000000", "secret_name": "cf_test" },
-    { "binding": "KEY_HOSTINGER", "store_id": "00000000000000000000000000000000", "secret_name": "hostinger_test" }
+    { "binding": "KEY_HOSTINGER", "store_id": "00000000000000000000000000000000", "secret_name": "hostinger_test" },
+    // Segredos dos webhooks (só quando "events" está ligado no infra.config.json).
+    { "binding": "EVENTS_DOKPLOY", "store_id": "00000000000000000000000000000000", "secret_name": "events_dokploy" },
+    { "binding": "EVENTS_CLOUDFLARE", "store_id": "00000000000000000000000000000000", "secret_name": "events_cloudflare" }
   ]
 }

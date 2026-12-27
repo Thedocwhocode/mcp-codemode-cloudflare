@@ -27,6 +27,20 @@ describe('parseJsonc', () => {
   });
 });
 
+describe('esquema da configuração', () => {
+  const project = (keyBinding: string) => ({ providers: { dokploy: { baseUrl: 'http://127.0.0.1/api' } }, projects: { 'dokploy:app': { keyBinding, mode: 'readonly' } } });
+  it('webhooks e service tokens começam desligados', () => {
+    expect(configSchema.parse(project('KEY_APP'))).toMatchObject({ events: { dokploy: false, cloudflare: false }, services: {} });
+  });
+  it('keyBinding não pode tomar o lugar de um binding do Worker', () => {
+    for (const b of ['DB', 'EVENTS_CLOUDFLARE', 'ACCESS_AUD']) expect(configSchema.safeParse(project(b)).success).toBe(false);
+  });
+  it('permissão desconhecida e alias "infra:" são recusados', () => {
+    expect(configSchema.safeParse({ ...project('KEY_APP'), services: { 'x.access': ['approve'] } }).success).toBe(false);
+    expect(configSchema.safeParse({ ...project('KEY_APP'), projects: { 'infra:x': { keyBinding: 'KEY_A', mode: 'readonly' } } }).success).toBe(false);
+  });
+});
+
 describe('migração do dokploy-cm', () => {
   it('texto dentro de strings e comentários não vira propriedade (o modo não sobe para readwrite)', () => {
     const projectsSrc = `export const PROJECTS: Record<string, Project> = {

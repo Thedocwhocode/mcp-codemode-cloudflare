@@ -1,4 +1,4 @@
-// Junta os specs dos provedores num OpenAPI só, com um prefixo por provedor (/dokploy, /cf, /hostinger).
+// Junta os specs dos provedores num OpenAPI só, com um prefixo por provedor (/dokploy, /cf, /hostinger, /infra).
 // Corta cada spec ao que o infra-cm usa: o spec inteiro vai embutido em cada sandbox, então tamanho é custo.
 // Entrada: spec/raw/<provedor>.json (baixado por `npm run spec:pull`, fora do git). Saída: spec/openapi.json.
 // Uso: node scripts/build-spec.mjs
@@ -44,6 +44,8 @@ const PROVIDERS = [
     file: 'spec/raw/hostinger.json',
     keep: (path, method) => HOSTINGER_KEEP.test(path) && !HOSTINGER_DROP.some((r) => r.test(`${method} ${path}`)),
   },
+  // Histórico do próprio infra-cm (src/history.ts): spec escrito à mão, no repositório.
+  { id: 'infra', file: 'spec/sources/infra.json', keep: () => true },
 ];
 
 // ── $ref: renomeia components com o prefixo do provedor e copia só o que é usado ─────────────────

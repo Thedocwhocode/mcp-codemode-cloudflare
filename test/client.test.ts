@@ -75,3 +75,13 @@ describe('frameUntrusted', () => {
     expect(out.endsWith(`«/dados-não-confiáveis ${a}»`)).toBe(true);
   });
 });
+
+describe('segredos das notificações do Dokploy', () => {
+  it('headers do webhook e webhookUrl voltam redigidos (GET /dokploy/notification.all)', () => {
+    const out = redact(
+      [{ custom: { endpoint: 'https://mcp.exemplo.com/events/dokploy', headers: { 'X-Infra-Secret': 's1' } }, slack: { webhookUrl: 'https://hooks.exemplo.com/s2' } }],
+      PROVIDERS.dokploy.sensitiveFields,
+    );
+    expect(out).toEqual([{ custom: { endpoint: 'https://mcp.exemplo.com/events/dokploy', headers: '[REDACTED]' }, slack: { webhookUrl: '[REDACTED]' } }]);
+  });
+});

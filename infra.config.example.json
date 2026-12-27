@@ -39,6 +39,8 @@
       "scope": { "virtualMachineId": ["123456"], "domain": ["exemplo.com"] }
     }
   },
+  "events": { "dokploy": false, "cloudflare": false },
+  "services": {},
   "deploy": {
     "workerName": "infra-cm",
     "accountId": "ID-DA-CONTA-CLOUDFLARE",
@@ -46,6 +48,7 @@
     "accessTeamDomain": "seu-time.cloudflareaccess.com",
     "accessAud": "COLE-O-AUD-DA-APLICACAO",
     "secretsStoreId": "00000000000000000000000000000000",
+    "d1DatabaseId": "ID-DO-BANCO-D1",
     "dokployVpcServiceId": "ID-DO-VPC-SERVICE"
   }
 }

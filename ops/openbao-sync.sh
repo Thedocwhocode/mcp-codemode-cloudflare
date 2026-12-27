@@ -50,7 +50,8 @@ cf() { curl -sS --fail-with-body --connect-timeout 10 --max-time 60 -H @"$TMP/au
 cf "$API/accounts/$ACCOUNT_ID/secrets_store/stores/$STORE_ID/secrets?per_page=100" > "$TMP/list"
 jq -e '.success == true' "$TMP/list" >/dev/null || { echo "Cloudflare recusou a listagem do Secrets Store" >&2; exit 1; }
 
-mapfile -t NAMES < <(jq -r '.projects[] | (.secretName // (.keyBinding | ascii_downcase))' "$CONFIG" | sort -u)
+mapfile -t NAMES < <(jq -r '(.projects[] | (.secretName // (.keyBinding | ascii_downcase))),
+  (.events // {} | to_entries[] | select(.value == true) | "events_" + .key)' "$CONFIG" | sort -u)
 changed=0
 failed=()
 for name in "${NAMES[@]}"; do

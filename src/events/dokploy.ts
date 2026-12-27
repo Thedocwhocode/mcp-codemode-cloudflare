@@ -1,0 +1,68 @@
+// Webhook "Custom" do Dokploy (v0.32: packages/server/src/utils/notifications/*.ts) → InfraEvent.
+// O errorMessage não é lido de propósito: log de build pode trazer segredo. Fica o link; o agente lê o log se precisar.
+import { z } from 'zod';
+import { PROJECTS } from '../config/load';
+import { clip, isoOrNull, safeLink, type InfraEvent } from './store';
+
+const str = z.string().optional().catch(undefined);
+const payloadSchema = z.object({
+  title: z.string().min(1),
+  message: str,
+  type: str,
+  status: str,
+  alertType: str,
+  projectName: str,
+  applicationName: str,
+  databaseName: str,
+  volumeName: str,
+  serverName: str,
+  buildLink: str,
+  timestamp: str,
+});
+type Payload = z.infer<typeof payloadSchema>;
+
+const slug = (s: string) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+
+/** Nome do projeto no Dokploy → alias: primeiro o campo dokployProject da configuração, depois o nome do alias. */
+export function dokployAlias(projectName: string | undefined): string | null {
+  if (!projectName) return null;
+  const all = Object.values(PROJECTS).filter((p) => p.provider === 'dokploy');
+  const hit = all.find((p) => p.dokployProject === projectName) ?? all.find((p) => !p.dokployProject && p.alias === `dokploy:${slug(projectName)}`);
+  return hit?.alias ?? null;
+}
+
+// Nos backups de banco e de volume, "type" traz o resultado (success/error), não o tipo: vale o campo que só eles têm.
+function kind(p: Payload): string {
+  if (p.alertType === 'server-threshold') return 'server-threshold';
+  if (p.databaseName) return 'database-backup';
+  if (p.volumeName) return 'volume-backup';
+  if (p.type && ['build', 'docker-cleanup', 'dokploy-restart', 'dokploy-backup'].includes(p.type)) return p.type;
+  return p.type || p.status ? 'outro' : 'teste'; // testCustomConnection manda só title, message e timestamp
+}
+
+// Tipos em que um sucesso encerra a falha anterior do mesmo alvo.
+const RECOVERS = new Set(['build', 'database-backup', 'volume-backup', 'dokploy-backup']);
+
+export function fromDokploy(body: unknown): InfraEvent | null {
+  const parsed = payloadSchema.safeParse(body);
+  if (!parsed.success) return null;
+  const p = parsed.data;
+  const tipo = kind(p);
+  const failed = p.status === 'error' || p.status === 'alert';
+  const alvo = clip([p.applicationName, p.databaseName ?? p.volumeName].filter(Boolean).join('/') || p.serverName, 120) || null;
+  // CPU e memória do mesmo servidor são problemas diferentes.
+  const detail = tipo === 'server-threshold' ? clip(p.type, 40) : '';
+  return {
+    fonte: 'dokploy',
+    projeto: dokployAlias(p.projectName),
+    tipo,
+    estado: failed ? 'firing' : RECOVERS.has(tipo) && p.status === 'success' ? 'resolved' : 'info',
+    gravidade: p.status === 'error' ? 'erro' : p.status === 'alert' || tipo === 'dokploy-restart' ? 'aviso' : 'info',
+    alvo,
+    fingerprint: JSON.stringify(['dokploy', tipo, clip(p.projectName, 120), alvo, detail]),
+    titulo: clip(p.title, 200),
+    texto: clip(p.message, 500),
+    link: safeLink(p.buildLink),
+    ocorridoEm: isoOrNull(p.timestamp),
+  };
+}

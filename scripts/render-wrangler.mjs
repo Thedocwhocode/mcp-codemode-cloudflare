@@ -36,6 +36,10 @@ if (missing.length) {
   console.error(`infra.config.json: faltam em "deploy": ${missing.join(', ')}`);
   process.exit(1);
 }
+if (!d.d1DatabaseId) {
+  console.error('infra.config.json: falta deploy.d1DatabaseId (eventos e auditoria). Crie o banco com:\n  npx wrangler d1 create infra-cm\ne copie o database_id.');
+  process.exit(1);
+}
 const usesVpc = (cfg.providers?.dokploy?.via ?? 'vpc') === 'vpc' && cfg.providers?.dokploy;
 if (usesVpc && !d.dokployVpcServiceId) {
   console.error('Dokploy via VPC: falta deploy.dokployVpcServiceId');
@@ -43,6 +47,10 @@ if (usesVpc && !d.dokployVpcServiceId) {
 }
 
 const template = parseJsonc(readFileSync('wrangler.jsonc', 'utf8'));
+// Segredos dos webhooks: só os ligados em "events" (um binding para segredo inexistente faz o deploy falhar).
+const eventSecrets = ['dokploy', 'cloudflare']
+  .filter((s) => parsed.data.events[s])
+  .map((s) => ({ binding: `EVENTS_${s.toUpperCase()}`, store_id: d.secretsStoreId, secret_name: `events_${s}` }));
 const out = {
   ...template,
   $schema: 'node_modules/wrangler/config-schema.json',
@@ -50,11 +58,15 @@ const out = {
   alias: { 'infra-config': './infra.config.json' },
   routes: [{ pattern: d.route, custom_domain: true }],
   vars: { ...template.vars, ACCESS_TEAM_DOMAIN: d.accessTeamDomain, ACCESS_AUD: d.accessAud },
-  secrets_store_secrets: Object.values(cfg.projects ?? {}).map((p) => ({
-    binding: p.keyBinding,
-    store_id: d.secretsStoreId,
-    secret_name: p.secretName ?? p.keyBinding.toLowerCase(),
-  })),
+  d1_databases: template.d1_databases.map((db) => ({ ...db, database_id: d.d1DatabaseId })),
+  secrets_store_secrets: [
+    ...Object.values(cfg.projects ?? {}).map((p) => ({
+      binding: p.keyBinding,
+      store_id: d.secretsStoreId,
+      secret_name: p.secretName ?? p.keyBinding.toLowerCase(),
+    })),
+    ...eventSecrets,
+  ],
 };
 if (usesVpc) out.vpc_services = [{ binding: 'UPSTREAM', service_id: d.dokployVpcServiceId, remote: true }];
 else delete out.vpc_services;

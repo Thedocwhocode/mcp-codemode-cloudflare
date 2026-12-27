@@ -63,7 +63,7 @@ function stripTrailingCommas(text) {
   return out;
 }
 
-const PLACEHOLDER = /ID-D[AO]-|COLE-O|SEU-|YOUR|exemplo\.com|^0+$/i;
+const PLACEHOLDER = /ID-D[AO]-|^0{8}-|COLE-O|SEU-|YOUR|exemplo\.com|^0+$/i;
 const SCOPE_PARAMS = { cf: ['account_id', 'zone_id'], hostinger: ['virtualMachineId', 'domain'] };
 
 // 0. Leftovers from the old single-API layout
@@ -116,13 +116,24 @@ if (cfg) {
   ok(`projects: ${projects.map(([a, p]) => `${a} (${p.mode})`).join(', ')}`);
 
   const d = cfg.deploy ?? {};
-  for (const k of ['workerName', 'route', 'accessTeamDomain', 'accessAud', 'secretsStoreId']) {
+  for (const k of ['workerName', 'route', 'accessTeamDomain', 'accessAud', 'secretsStoreId', 'd1DatabaseId']) {
     if (!d[k]) fail(`deploy.${k} is missing`);
     else if (PLACEHOLDER.test(String(d[k]))) fail(`deploy.${k} still has a placeholder: ${d[k]}`);
   }
   if ((cfg.providers?.dokploy?.via ?? 'vpc') === 'vpc' && cfg.providers?.dokploy && !d.dokployVpcServiceId) {
     fail('Dokploy via VPC needs deploy.dokployVpcServiceId');
   }
+  // Webhooks and service tokens
+  const services = Object.entries(cfg.services ?? {});
+  for (const [id, perms] of services) {
+    const unknown = Array.isArray(perms) ? perms.filter((p) => !['events:dokploy', 'api:read'].includes(p)) : ['(not a list)'];
+    if (unknown.length) fail(`services["${id}"]: unknown permission ${unknown.join(', ')}`);
+    if (!id.endsWith('.access')) warn(`services["${id}"]: an Access service token Client ID normally ends in ".access"`);
+  }
+  if (cfg.events?.dokploy && !services.some(([, perms]) => perms.includes?.('events:dokploy'))) {
+    fail('events.dokploy is on, but no service token has "events:dokploy" in services: every webhook would get 403');
+  }
+  if (cfg.events?.cloudflare) warn('events.cloudflare is on: /events/cloudflare must be the only public path override in Access');
   if (!d.accountId) warn('deploy.accountId missing: ops/openbao-sync.sh needs it');
   const text = read('infra.config.json');
   if (/(eyJ[A-Za-z0-9_-]{20,}|sk-[A-Za-z0-9]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|cfast_[A-Za-z0-9]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY)/.test(text)) {
@@ -152,6 +163,10 @@ if (!has('wrangler.local.jsonc')) {
       if (!(w.durable_objects?.bindings ?? []).some((x) => x.name === b)) fail(`Durable Object binding ${b} missing`);
     }
     if (!(w.worker_loaders ?? []).some((l) => l.binding === 'LOADER')) fail('worker_loaders LOADER binding missing (sandbox)');
+    if (!(w.d1_databases ?? []).some((x) => x.binding === 'DB' && x.database_id === cfg.deploy?.d1DatabaseId)) fail('D1 binding DB missing or outdated: run npm run config:render');
+    for (const s of ['dokploy', 'cloudflare']) {
+      if (cfg.events?.[s] && !bound.has(`EVENTS_${s.toUpperCase()}`)) fail(`wrangler.local.jsonc lacks EVENTS_${s.toUpperCase()}: run npm run config:render`);
+    }
     if (w.alias?.['infra-config'] !== './infra.config.json') fail('alias infra-config must point to ./infra.config.json');
     if (!missing.length) ok(`wrangler.local.jsonc: Worker "${w.name}", ${bound.size} keys`);
   }
@@ -170,7 +185,7 @@ if (has('spec/openapi.json') && has('policy/classification.json')) {
   const stale = Object.keys(table).filter((k) => !keySet.has(k));
   if (missing.length) warn(`${missing.length} operations have no class (treated as destructive): run npm run spec:classify`);
   if (stale.length) warn(`${stale.length} policy entries are not in the spec: run npm run spec:classify`);
-  if (Object.keys(table).some((k) => !/^[A-Z]+ \/(dokploy|cf|hostinger)\//.test(k))) fail('policy keys without provider prefix: run npm run spec:build && npm run spec:classify');
+  if (Object.keys(table).some((k) => !/^[A-Z]+ \/(dokploy|cf|hostinger|infra)\//.test(k))) fail('policy keys without provider prefix: run npm run spec:build && npm run spec:classify');
   ok(`spec: ${keys.length} operations, ${bytes} bytes`);
   if (has('spec/sources.json')) {
     const sources = JSON.parse(read('spec/sources.json'));

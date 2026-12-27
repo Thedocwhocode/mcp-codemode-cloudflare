@@ -2,7 +2,7 @@ import { env } from 'cloudflare:workers';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { check, type Tier } from '../../src/core/request';
 import { consumeApproval } from '../../src/policy/approvals';
-import { outcome } from '../../src/mcp/server';
+import { outcome } from '../../src/audit';
 import { RequestError, UpstreamError, type ProjectRequest } from '../../src/upstream/client';
 
 // APIs falsas: registram o que chegou. A key fake não pode aparecer em nenhuma saída.
@@ -14,6 +14,7 @@ const record = async (req: string | URL | Request, init?: RequestInit) => {
   return Response.json({ ok: true, apiKey: 'nao-deve-vazar' });
 };
 const fakeEnv = {
+  DB: env.DB,
   APPROVALS: env.APPROVALS,
   RATE_LIMITER: env.RATE_LIMITER,
   UPSTREAM: { fetch: record },

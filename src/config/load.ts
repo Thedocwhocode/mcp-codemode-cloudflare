@@ -14,9 +14,20 @@ function load(): InfraConfig {
 
 export const CONFIG = load();
 
-export const PROJECTS: Readonly<Record<string, Project>> = Object.fromEntries(
-  Object.entries(CONFIG.projects).map(([alias, p]) => [alias, { ...p, alias, provider: alias.split(':')[0] as ProviderId }]),
-);
+// Projeto embutido: o histórico do próprio infra-cm (D1). Só leitura e sem key.
+const INFRA: Project = {
+  alias: 'infra:central',
+  provider: 'infra',
+  keyBinding: '',
+  mode: 'readonly',
+  description: 'Histórico do infra-cm: eventos recebidos e auditoria',
+  scope: {},
+};
+
+export const PROJECTS: Readonly<Record<string, Project>> = {
+  ...Object.fromEntries(Object.entries(CONFIG.projects).map(([alias, p]) => [alias, { ...p, alias, provider: alias.split(':')[0] as ProviderId }])),
+  [INFRA.alias]: INFRA,
+};
 
 /** O que o modelo vê em spec["x-projects"]: alias, provedor, modo, descrição e escopo. Nunca o binding. */
 export const publicProjects = () =>

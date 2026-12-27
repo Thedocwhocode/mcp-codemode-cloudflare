@@ -1,6 +1,7 @@
 // Um pedido do modelo (ou, nas próximas fases, de runbook/painel/n8n) passa sempre por aqui, nesta ordem:
 // projeto → rota (prefixo do provedor) → path e método → recusas fixas → política → escopo → nível da tool
 // → modo do projeto → aprovação → limite de taxa → chamada. Qualquer falha recusa antes de tocar a API.
+import { readInfra } from '../history';
 import type { Plan, ApprovalsNamespace } from '../policy/approvals';
 import { createApproval, summarize } from '../policy/approvals';
 import { decide, matchPolicy, type OpClass } from '../policy/classify';
@@ -14,6 +15,7 @@ import { callUpstream, redact, RequestError, resolveProject, validatePath, type 
 export type Tier = 'read' | 'write';
 
 export interface CoreEnv {
+  DB: D1Database;
   APPROVALS: ApprovalsNamespace;
   RATE_LIMITER?: RateLimiterNamespace;
 }
@@ -73,6 +75,7 @@ export function check(env: CoreEnv & UpstreamEnv, req: ProjectRequest, tier: Tie
 export async function execute(env: CoreEnv & UpstreamEnv, alias: string, req: Omit<ProjectRequest, 'project'>): Promise<unknown> {
   const [, project] = resolveProject(alias);
   const { provider, inner } = routePath(req.path);
+  if (provider.id === 'infra') return readInfra(env.DB, inner, req.query); // histórico local: sem key nem API externa
   // O balde é da credencial real (o segredo guardado), não do binding: dois bindings podem apontar para a mesma key.
   const quota = await takeToken(env.RATE_LIMITER, `${provider.id}:${project.secretName ?? project.keyBinding.toLowerCase()}`, provider.perMinute);
   if (!quota.ok) {
@@ -81,4 +84,4 @@ export async function execute(env: CoreEnv & UpstreamEnv, alias: string, req: Om
   return callUpstream(env, provider, project, inner, req);
 }
 
-const PROVIDER_LABEL = { dokploy: 'Dokploy', cf: 'Cloudflare', hostinger: 'Hostinger' } as const;
+const PROVIDER_LABEL = { dokploy: 'Dokploy', cf: 'Cloudflare', hostinger: 'Hostinger', infra: 'infra-cm' } as const;

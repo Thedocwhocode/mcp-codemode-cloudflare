@@ -4,7 +4,7 @@ description: Set up, migrate and deploy infra-cm, the open-source remote Code Mo
 license: MIT
 compatibility: Needs Node 22.18+, the wrangler CLI logged in to a Cloudflare account on the Workers Paid plan, and a domain on Cloudflare. For key sync, an OpenBao (or Vault) instance with the bao CLI, jq and curl. Works best in a shell-capable agent with the repository checked out.
 metadata:
-  version: "2.0.0"
+  version: "2.1.0"
   source: https://github.com/Thedocwhocode/mcp-codemode-cloudflare
 ---
 
@@ -42,6 +42,8 @@ Ask for what you do not have yet:
 
 - **New install:** `cp infra.config.example.json infra.config.json` and fill it in.
 - **Migrating an old dokploy-cm:** before updating the checkout, copy the old `src/config/projects.ts`, `src/config/api.ts` and `wrangler.jsonc` to a backup folder. Then update the code and run `npm run config:migrate <backup-folder>`. It keeps the Worker name, so the deploy replaces the old server in place.
+
+Create the history database (events and audit). With the user's yes, `npx wrangler d1 create infra-cm`, then copy `database_id` into `deploy.d1DatabaseId`. `npm run deploy` applies the migrations.
 
 Per project: `keyBinding` (UPPER_SNAKE), optional `secretName` (name in OpenBao and the Secrets Store), `mode`, `description`, `scope`.
 
@@ -102,7 +104,18 @@ claude mcp login infra-cm
 
 Migrating: first `claude mcp remove dokploy-cm` (the old name), so only one server does the job. Suggest allowing `search` and `execute` without prompts, and never auto-allowing `execute_write` or `approve`.
 
-Check with a read-only task across providers, for example "list my Dokploy apps and the DNS records of zone X". Workers Logs show one `audit` line per call.
+Check with a read-only task across providers, for example "list my Dokploy apps and the DNS records of zone X". Workers Logs show one `audit` line per call, and `/infra/audit` returns the same lines.
+
+## Stage 9 (optional): Webhooks
+
+Off by default. They record builds, backups and Cloudflare alerts, which the agent reads at `/infra/events`.
+
+1. In `infra.config.json`: `"events": { "dokploy": true, "cloudflare": true }`.
+2. The user creates the secrets `events_dokploy` and `events_cloudflare` (long random values), like the keys in stage 4.
+3. The user creates an Access service token for Dokploy with a **Service Auth** policy, and adds its Client ID to `services` with `["events:dokploy"]`. A service token never reaches `/mcp`.
+4. In the Access application, Destinations → Public path overrides: **only** `/events/cloudflare`.
+5. Render, check, and deploy with the user's yes.
+6. The user fills in the Dokploy Custom notification (`/events/dokploy`; headers `CF-Access-Client-Id`, `CF-Access-Client-Secret`, `X-Infra-Secret`) and the Cloudflare webhook destination (`/events/cloudflare` plus its secret), then presses the test buttons. Never ask to see those values.
 
 If the companion skill **codemode-mcp** is installed, the agent follows search → execute → execute_write → approve by itself.
 

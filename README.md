@@ -8,6 +8,7 @@ Servidor MCP remoto em **Code Mode** (padrão *search + execute*) num Cloudflare
 | [Dokploy](https://dokploy.com) (privado, atrás de um Cloudflare Tunnel) | projetos, apps, deploys, logs, saúde do servidor | `/dokploy/…` |
 | Cloudflare | zonas e DNS, Tunnels, Access, notificações, Workers (leitura), certificados | `/cf/…` |
 | Hostinger | VPS (métricas, ações, snapshots, backups) e DNS | `/hostinger/api/…` |
+| infra-cm (embutido, só leitura) | histórico: eventos recebidos e auditoria | `/infra/…` |
 
 Em vez de uma tool por endpoint (os três somam milhares), o servidor expõe quatro:
 
@@ -32,7 +33,7 @@ que valida a chamada, aplica a política e injeta a key. **A key nunca chega ao 
 
 ## O que acontece numa chamada
 
-1. O Access confere o login; o Worker revalida o JWT (pessoa por e-mail, ou service token).
+1. O Access confere o login; o Worker revalida o JWT. O `/mcp` é **só para pessoas** (JWT com e-mail): service token é recusado.
 2. O código roda num Dynamic Worker sem rede. Cada `codemode.request()` volta para o Worker, que confere, nesta ordem:
    - **projeto**: alias `provedor:nome` do `infra.config.json`;
    - **rota**: o prefixo do path tem de ser do mesmo provedor do projeto;
@@ -46,8 +47,47 @@ que valida a chamada, aplica a política e injeta a key. **A key nunca chega ao 
    - **limite de taxa por key** (um Durable Object por credencial; Hostinger ~80/min, Cloudflare ~200/min).
 3. A key sai do Secrets Store e vai no header. Campos sensíveis voltam `[REDACTED]`. Texto bruto (logs) volta
    entre marcadores `«dados-não-confiáveis …»`, para o modelo tratar como dado, não como instrução.
-4. Uma linha de auditoria vai para os Workers Logs: quem, projeto, operação, classe, resultado e motivo. Nunca
+4. Uma linha de auditoria vai para os Workers Logs e para o D1: quem, projeto, operação, classe, resultado e motivo. Nunca
    argumentos nem respostas.
+
+## Memória: eventos e auditoria
+
+Um banco D1 guarda o que aconteceu (`events`) e quem fez o quê (`audit`). As rotas:
+
+| Rota | Quem pode | Para quê |
+|---|---|---|
+| `POST /events/dokploy` | service token com `events:dokploy` **e** o header `X-Infra-Secret` | webhook Custom do Dokploy: builds, backups, limpeza, reinício |
+| `POST /events/cloudflare` | quem tem o segredo no header `cf-webhook-auth` (caminho público no Access) | Cloudflare Notifications: Tunnel, certificados, etc. |
+| `GET /api/events` | pessoa, ou service token com `api:read` | consulta por painel ou n8n |
+| `GET /api/audit` | só pessoa | quem fez o quê |
+
+O agente lê o mesmo histórico com `execute`: projeto `infra:central`, paths `/infra/events` e `/infra/audit`. Filtros:
+`project`, `since`, `until`, `limit` (até 100), `cursor`; nos eventos, também `source`, `type` e `state`; na auditoria, `status`.
+
+- Problema e recuperação têm o mesmo `fingerprint`: `firing` abre, `resolved` encerra.
+- A mesma entrega repetida é gravada uma vez só.
+- O `errorMessage` do Dokploy **não** é gravado (log de build pode trazer segredo); fica o link do build.
+- Título e texto dos eventos são externos: saem entre os marcadores `«dados-não-confiáveis …»`.
+- Se o D1 cair, as operações continuam e a auditoria fica nos Workers Logs.
+
+### Ligar os webhooks
+
+Tudo começa desligado (rota desligada responde 404).
+
+1. No `infra.config.json`, ligue `"events": { "dokploy": true, "cloudflare": true }`.
+2. Crie os segredos `events_dokploy` e `events_cloudflare` (valores longos e aleatórios), como as outras keys (passo 3
+   da instalação).
+3. Zero Trust: crie o service token `dokploy-webhook` e uma policy **Service Auth** para ele na aplicação. Ponha o Client
+   ID (já termina em `.access`) em `"services": { "<Client ID>": ["events:dokploy"] }`.
+4. Na aplicação do Access, em **Destinations → Public path overrides**, libere **só** `/events/cloudflare`.
+5. `npm run deploy`.
+6. Dokploy → Notifications → **Custom**: URL `https://mcp.seu-dominio.com/events/dokploy`, headers `CF-Access-Client-Id`,
+   `CF-Access-Client-Secret` e `X-Infra-Secret`. Use o botão de teste.
+7. Cloudflare → Notifications → Destinations → **Webhooks**: URL `https://mcp.seu-dominio.com/events/cloudflare` e o
+   segredo.
+
+O evento se liga ao projeto pelo nome no Dokploy (`MedGap` → `dokploy:medgap`). Se o nome for outro, informe
+`"dokployProject": "Nome no Dokploy"` no projeto.
 
 ## Por que não um MCP comum
 
@@ -109,7 +149,13 @@ cp infra.config.example.json infra.config.json
 
 Cada projeto é `provedor:nome`, com `keyBinding`, `secretName`, `mode`, `description` e `scope`
 (Cloudflare: `account_id`, `zone_id`; Hostinger: `virtualMachineId`, `domain`). O bloco `deploy` tem a rota, o
-Access, o Secrets Store e o VPC do Dokploy. Nada disso é segredo; as keys ficam fora.
+Access, o Secrets Store, o banco D1 e o VPC do Dokploy. Nada disso é segredo; as keys ficam fora.
+
+Crie o banco do histórico e copie o `database_id` para `deploy.d1DatabaseId`:
+
+```bash
+npx wrangler d1 create infra-cm
+```
 
 ### 2. Spec e política
 
@@ -162,7 +208,7 @@ e o ID em `deploy.dokployVpcServiceId`.
 npm run config:render                                              # gera wrangler.local.jsonc (fora do git)
 node skills/codemode-mcp-deploy/scripts/check-config.mjs .         # só lê arquivos locais
 npm run typecheck && npm test
-npm run deploy                                                     # usa wrangler.local.jsonc
+npm run deploy                                                     # migrações do D1 e deploy (wrangler.local.jsonc)
 curl -i https://mcp.seu-dominio.com/mcp                            # sem login: 401 do Access
 ```
 
@@ -186,7 +232,8 @@ O infra-cm **substitui** o dokploy-cm no mesmo lugar: mesmo Worker, mesma rota, 
    npm ci && npm run config:migrate ../dokploy-cm-backup
    ```
    O `config:migrate` gera o `infra.config.json` com os projetos como `dokploy:<nome>` e **mantém o nome do Worker**.
-2. Acrescente os projetos `cf:*` e `hostinger:*` (veja o exemplo), rode o spec, as keys e o passo 6.
+2. Crie o banco D1 (passo 1 da instalação) e siga o passo 6. As keys atuais continuam valendo. Os projetos `cf:*` e
+   `hostinger:*` podem entrar depois (veja o exemplo).
 3. Troque o servidor no Claude Code:
    ```bash
    claude mcp remove dokploy-cm
@@ -196,6 +243,23 @@ O infra-cm **substitui** o dokploy-cm no mesmo lugar: mesmo Worker, mesma rota, 
 
 Mudanças que o agente percebe: aliases com provedor (`dokploy:medgap`), paths com prefixo (`/dokploy/project.all`)
 e escrita pela tool `execute_write`. A skill `codemode-mcp` já ensina o formato novo.
+
+### Voltar atrás
+
+`wrangler rollback` **não** serve: a Cloudflare não volta para antes de uma mudança de Durable Objects, e o infra-cm cria o
+`RateLimiter`. Publique o código antigo com o seu `projects.ts`, `api.ts` e `wrangler.jsonc` do backup, trocando
+`migrations` por:
+
+```jsonc
+"migrations": [
+  { "tag": "v1", "new_sqlite_classes": ["Approvals"] },
+  { "tag": "v2", "new_sqlite_classes": ["RateLimiter"] },
+  { "tag": "v3", "deleted_classes": ["RateLimiter"] }
+]
+```
+
+Isso apaga só os contadores de limite de taxa. Para voltar ao infra-cm depois disso, acrescente ao `wrangler.jsonc` dele a
+mesma `v3` e uma `v4` com `"new_sqlite_classes": ["RateLimiter"]`.
 
 ## Skills para agentes
 
@@ -223,6 +287,9 @@ npm run skills:pack    # dist/skills/<nome>.zip (precisa do comando zip)
 | `src/policy/` | classificação, recusas fixas, escopo, limite de taxa e aprovações (Durable Objects) |
 | `src/core/request.ts` | a sequência de checagens de cada chamada |
 | `src/mcp/` | servidor MCP (4 tools) e o código do sandbox |
+| `src/events/` | webhooks do Dokploy e da Cloudflare: prova de origem, formato único, gravação |
+| `src/history.ts`, `src/api.ts`, `src/audit.ts` | consulta do histórico, API REST só de leitura e auditoria |
+| `migrations/` | tabelas do D1 |
 | `src/upstream/client.ts` | chamada à API, limites, redação, moldura de texto não confiável |
 | `spec/` | spec unificado, versões das fontes (`sources.json`) e o spec do Dokploy embutido |
 | `scripts/` | `spec-pull`, `build-spec`, `classify` + `policy-rules`, `migrate-config`, `render-wrangler`, `smoke`, `skills` |
@@ -237,6 +304,8 @@ npm run skills:pack    # dist/skills/<nome>.zip (precisa do comando zip)
   endpoints de monitoramento).
 - Leituras de listas (por exemplo, todas as zonas da conta) não têm escopo: devolvem o que o token enxerga. Use
   tokens limitados às zonas do projeto.
+- Eventos e auditoria ainda não têm limpeza automática (entra com a coleta periódica).
+- O Dokploy não reenvia webhook: se o Worker estiver fora na hora, aquele evento se perde.
 - Status como `done` vem da API e não garante que o serviço está no ar.
 
 ## Licença

@@ -3,7 +3,7 @@ name: codemode-mcp
 description: Drive the infra-cm remote Code Mode MCP server (tools "search", "execute", "execute_write" and "approve", on Cloudflare Workers with @cloudflare/codemode) to read and operate Dokploy, Cloudflare and Hostinger through one policy. Use when the connected MCP server exposes a "search" tool that runs JavaScript against codemode.spec() and "execute"/"execute_write" tools that call codemode.request(), or whenever the user asks to list, inspect, deploy, restart, check DNS, tunnels, VPS metrics or logs through such a server.
 license: MIT
 metadata:
-  version: "2.0.0"
+  version: "2.1.0"
   source: https://github.com/Thedocwhocode/mcp-codemode-cloudflare
 ---
 
@@ -32,10 +32,11 @@ Every request needs a `project` alias from `spec["x-projects"]`. An alias is `pr
 async () => (await codemode.spec())["x-projects"]
 ```
 
-Each entry has `alias`, `provider` (`dokploy`, `cf`, `hostinger`), `mode` and `scope`:
+Each entry has `alias`, `provider` (`dokploy`, `cf`, `hostinger`, `infra`), `mode` and `scope`:
 
 - `readonly`: reads only. Writes are refused.
 - `readwrite`: reads and writes. Destructive operations still need approval.
+- `infra:central` is built in and read only: the server's own history (events and audit).
 - `scope`: the IDs this project may touch (`zone_id`, `account_id`, `virtualMachineId`, `domain`). Calls with other IDs are refused.
 
 If the user did not name a project and several fit, ask which one.
@@ -49,6 +50,7 @@ Never guess a path. Every path starts with the provider prefix:
 | Dokploy | `/dokploy/<router>.<procedure>` | `/dokploy/project.all` |
 | Cloudflare | `/cf/<REST path>` | `/cf/zones/{zone_id}/dns_records` |
 | Hostinger | `/hostinger/api/<vps or dns>/…` | `/hostinger/api/vps/v2/virtual-machines/{virtualMachineId}/metrics` |
+| infra-cm history | `/infra/events`, `/infra/audit` | `/infra/events` |
 
 Return a short list, not the spec. The final reply is cut at about 6,000 tokens.
 
@@ -112,6 +114,20 @@ When an operation deletes, stops, restarts, restores, changes DNS, Access or Tun
 
 Deploys (Dokploy) and VPS actions (Hostinger) are queued. Success means "accepted", not "done". Poll the status (`/dokploy/deployment.all`, `/hostinger/api/vps/v1/virtual-machines/{id}/actions`) until it finishes. **Never resend a write because it looked like it did not work.**
 
+### 6. "What happened?": start with the history
+
+For questions such as "did a deploy fail?" or "who restarted the VPS?", read the history before calling the providers:
+
+```js
+async () => codemode.request({ project: "infra:central", method: "GET", path: "/infra/events", query: { state: "firing", since: "2026-12-01", limit: 20 } })
+```
+
+- `/infra/events`: failed and successful builds, backups, Cloudflare alerts. Filters: `project`, `source`, `type`, `state`, `since`, `until`, `limit`, `cursor`.
+- Same `fingerprint` = same problem. A `firing` event is over only if a later event with that fingerprint is `resolved`.
+- The build error text is not stored. Follow up with the Dokploy deployment logs.
+- `/infra/audit`: who ran what through this server, with the result. Filters: `project`, `status`, `since`, `until`, `limit`, `cursor`.
+- No events does not prove that nothing happened: webhooks may be off. Check the provider too.
+
 ## Rules that keep you out of trouble
 
 - **`[REDACTED]` is on purpose.** Secrets are masked by the server. Do not look for another endpoint to read them, and do not ask the user to paste secrets.
@@ -127,7 +143,7 @@ The server answers in Portuguese. What each message means:
 | Message (excerpt) | Meaning | What to do |
 |---|---|---|
 | `"project" inválido: … Válidos: …` | Unknown alias | Use one of the listed `provider:name` aliases |
-| `"path" sem prefixo de provedor` | Path without `/dokploy`, `/cf` or `/hostinger` | Add the prefix as it appears in the spec |
+| `"path" sem prefixo de provedor` | Path without `/dokploy`, `/cf`, `/hostinger` or `/infra` | Add the prefix as it appears in the spec |
 | `"x" é um projeto Dokploy; o path … é do Cloudflare` | Project and path from different providers | Pick a project of the path's provider |
 | `"path" inválido para …` | Host, `..`, `//`, query or encoded slash in the path | Use the path exactly as in the spec |
 | `… aceita os métodos …` | Method not allowed for that provider | Use the method the spec lists |
@@ -143,6 +159,7 @@ The server answers in Portuguese. What each message means:
 | `resposta acima de 1000000 bytes` | API response too large | Paginate or filter |
 | `<Provedor> 4xx/5xx em /p: …` | The API refused | Read the message, fix the input, search again |
 | `approvalId inválido, já usado ou expirado` | Approval used or older than 10 minutes | Plan again, then ask again |
+| `filtro inválido: …` | Unknown or bad filter in `/infra` | Use the filters listed in the spec |
 | `key do projeto não configurada` | Server setup problem | Tell the user |
 | HTTP 401/403 when connecting | Not logged in to Cloudflare Access | Ask the user to run `claude mcp login <server>` |
 

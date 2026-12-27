@@ -4,9 +4,11 @@
     "cf": { "baseUrl": "https://api.cloudflare.com/client/v4" },
     "hostinger": { "baseUrl": "https://developers.hostinger.com" }
   },
+  "events": { "dokploy": true, "cloudflare": true },
+  "services": { "webhook.access": ["events:dokploy"], "n8n.access": ["api:read"] },
   "projects": {
     "dokploy:exemplo": { "keyBinding": "KEY_EXEMPLO", "mode": "readwrite", "description": "Projeto de exemplo" },
-    "dokploy:leitura": { "keyBinding": "KEY_LEITURA", "mode": "readonly", "description": "Projeto só de leitura" },
+    "dokploy:leitura": { "keyBinding": "KEY_LEITURA", "mode": "readonly", "description": "Projeto só de leitura", "dokployProject": "Minha Leitura" },
     "cf:conta": {
       "keyBinding": "KEY_CF",
       "mode": "readwrite",

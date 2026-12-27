@@ -752,5 +752,7 @@
  "POST /hostinger/api/vps/v1/virtual-machines/{virtualMachineId}/snapshot/restore": "destructive",
  "POST /hostinger/api/vps/v1/virtual-machines/{virtualMachineId}/start": "write",
  "POST /hostinger/api/vps/v1/virtual-machines/{virtualMachineId}/stop": "destructive",
- "GET /hostinger/api/vps/v2/virtual-machines/{virtualMachineId}/metrics": "read"
+ "GET /hostinger/api/vps/v2/virtual-machines/{virtualMachineId}/metrics": "read",
+ "GET /infra/audit": "read",
+ "GET /infra/events": "read"
 }
