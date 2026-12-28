@@ -1,7 +1,7 @@
 // @ts-expect-error sem @types/node (os tipos do projeto são os do Workers)
 import { spawnSync } from 'node:child_process';
 // @ts-expect-error sem @types/node (os tipos do projeto são os do Workers)
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 // @ts-expect-error sem @types/node (os tipos do projeto são os do Workers)
 import { tmpdir } from 'node:os';
 // @ts-expect-error sem @types/node (os tipos do projeto são os do Workers)
@@ -41,7 +41,7 @@ describe('esquema da configuração', () => {
     expect(configSchema.parse(project('KEY_APP'))).toMatchObject({ events: { dokploy: false, cloudflare: false }, services: {} });
   });
   it('keyBinding não pode tomar o lugar de um binding do Worker', () => {
-    for (const b of ['DB', 'EVENTS_CLOUDFLARE', 'ACCESS_AUD']) expect(configSchema.safeParse(project(b)).success).toBe(false);
+    for (const b of ['DB', 'EVENTS_CLOUDFLARE', 'ACCESS_AUD', 'TELEGRAM_BOT_TOKEN']) expect(configSchema.safeParse(project(b)).success).toBe(false);
   });
   it('permissão desconhecida e alias "infra:" são recusados', () => {
     expect(configSchema.safeParse({ ...project('KEY_APP'), services: { 'x.access': ['approve'] } }).success).toBe(false);
@@ -173,6 +173,21 @@ describe('scripts de deploy', () => {
     expect(JSON.parse(readFileSync('package.json', 'utf8')).scripts.deploy).toBe('node scripts/deploy.mjs');
   });
 
+  it('render: Telegram ligado traz o segredo e o cron; desligado, apaga o cron', () => {
+    const render = (extra: object) => {
+      const deploy = { workerName: 'w', route: 'mcp.x.com', accessTeamDomain: 't', accessAud: 'a', secretsStoreId: 's', d1DatabaseId: 'd' };
+      const cfg = { providers: { cf: {} }, projects: { 'cf:conta': { keyBinding: 'KEY_CF', mode: 'readonly' } }, deploy, ...extra };
+      writeFileSync(join(dir, 'infra.config.json'), JSON.stringify(cfg));
+      copyFileSync('wrangler.jsonc', join(dir, 'wrangler.jsonc'));
+      const { status } = spawnSync(process.execPath, [realpathSync('scripts/render-wrangler.mjs')], { cwd: dir });
+      if (status !== 0) return status;
+      const out = parseJsonc(readFileSync(join(dir, 'wrangler.local.jsonc'), 'utf8'));
+      return { crons: out.triggers.crons, secrets: out.secrets_store_secrets.map((s: { secret_name: string }) => s.secret_name) };
+    };
+    expect(render({})).toEqual({ crons: [], secrets: ['key_cf'] });
+    expect(render({ telegram: { chatId: '-100123' } })).toEqual({ crons: ['*/5 * * * *'], secrets: ['key_cf', 'telegram_bot_token'] });
+    for (const chatId of [123, '@canal', '']) expect(render({ telegram: { chatId } })).toBe(1);
+  });
   it('check-config: permissões null viram diagnóstico, não exceção', () => {
     writeFileSync(join(dir, 'infra.config.json'), JSON.stringify({ events: { dokploy: true }, services: { 'x.access': null }, projects: {}, deploy: {} }));
     const out = spawnSync(process.execPath, ['skills/codemode-mcp-deploy/scripts/check-config.mjs', dir], { encoding: 'utf8' });

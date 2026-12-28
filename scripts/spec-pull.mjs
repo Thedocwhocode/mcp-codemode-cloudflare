@@ -6,7 +6,7 @@
 //   Dokploy pede a URL e a key no terminal (a key não aparece na tela). Também aceita DOKPLOY_URL e
 //   DOKPLOY_API_KEY no ambiente, para uso em script.
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { createInterface } from 'node:readline';
+import { ask } from './lib/ask.mjs';
 
 const CF_REF = process.env.CF_SCHEMA_REF ?? 'main';
 const SOURCES = {
@@ -14,23 +14,6 @@ const SOURCES = {
   hostinger: { out: 'spec/raw/hostinger.json', url: 'https://developers.hostinger.com/openapi/openapi.json' },
   dokploy: { out: 'spec/raw/dokploy.json' },
 };
-
-function ask(question, { hidden = false } = {}) {
-  return new Promise((resolve) => {
-    const rl = createInterface({ input: process.stdin, output: process.stdout, terminal: true });
-    if (hidden) {
-      // O prompt sai uma vez, antes; durante a leitura nada é escrito (o readline redesenha a linha a
-      // cada Backspace, prompt + o que foi digitado, e isso mostraria a key).
-      process.stdout.write(question);
-      rl._writeToOutput = () => {};
-    }
-    rl.question(hidden ? '' : question, (answer) => {
-      rl.close();
-      if (hidden) process.stdout.write('\n');
-      resolve(answer.trim());
-    });
-  });
-}
 
 async function fetchJson(url, headers = {}) {
   const res = await fetch(url, { headers: { accept: 'application/json', ...headers } });

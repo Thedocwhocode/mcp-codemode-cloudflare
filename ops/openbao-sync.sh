@@ -51,7 +51,8 @@ cf "$API/accounts/$ACCOUNT_ID/secrets_store/stores/$STORE_ID/secrets?per_page=10
 jq -e '.success == true' "$TMP/list" >/dev/null || { echo "Cloudflare recusou a listagem do Secrets Store" >&2; exit 1; }
 
 mapfile -t NAMES < <(jq -r '(.projects[] | (.secretName // (.keyBinding | ascii_downcase))),
-  (.events // {} | to_entries[] | select(.value == true) | "events_" + .key)' "$CONFIG" | sort -u)
+  (.events // {} | to_entries[] | select(.value == true) | "events_" + .key),
+  (if .telegram then "telegram_bot_token" else empty end)' "$CONFIG" | sort -u)
 changed=0
 failed=()
 for name in "${NAMES[@]}"; do

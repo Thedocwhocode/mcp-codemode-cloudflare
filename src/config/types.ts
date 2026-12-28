@@ -14,7 +14,7 @@ export type ServicePermission = (typeof SERVICE_PERMISSIONS)[number];
 const binding = z
   .string()
   .regex(/^[A-Z][A-Z0-9_]{0,63}$/, 'binding em MAIÚSCULAS_COM_UNDERSCORE')
-  .refine((b) => !/^(DB|LOADER|UPSTREAM|APPROVALS|RATE_LIMITER|EVENTS_.*|ACCESS_.*)$/.test(b), 'nome de binding reservado pelo Worker');
+  .refine((b) => !/^(DB|LOADER|UPSTREAM|APPROVALS|RATE_LIMITER|EVENTS_.*|ACCESS_.*|TELEGRAM_.*)$/.test(b), 'nome de binding reservado pelo Worker');
 
 export const projectSchema = z.object({
   // Nome do binding do Secrets Store com a key deste projeto (e, no OpenBao, secret/infra-cm/<secretName>).
@@ -41,6 +41,8 @@ export const configSchema = z
     projects: z.record(z.string().regex(/^(dokploy|cf|hostinger):[a-z0-9][a-z0-9-]{0,40}$/, 'alias "provedor:nome"'), projectSchema),
     // Webhooks aceitos. Desligado = a rota não existe (404).
     events: z.strictObject({ dokploy: z.boolean().default(false), cloudflare: z.boolean().default(false) }).default({ dokploy: false, cloudflare: false }),
+    // Avisos no Telegram (só saída). O token do bot fica no segredo telegram_bot_token; o ID da conversa não é segredo.
+    telegram: z.strictObject({ chatId: z.string().regex(/^-?\d{1,20}$/, 'ID numérico da conversa, entre aspas') }).optional(),
     // Service tokens do Access: Client ID ("….access") → permissões. Fora da lista = sem acesso a nada.
     services: z.record(z.string().min(1), z.array(z.enum(SERVICE_PERMISSIONS)).min(1)).default({}),
     // Só para scripts/render-wrangler.mjs (rota, Access, Secrets Store, D1, VPC). O Worker não lê esta parte.

@@ -134,6 +134,9 @@ if (cfg) {
     fail('events.dokploy is on, but no service token has "events:dokploy" in services: every webhook would get 403');
   }
   if (cfg.events?.cloudflare) warn('events.cloudflare is on: /events/cloudflare must be the only public path override in Access');
+  if (cfg.telegram && !(typeof cfg.telegram.chatId === 'string' && /^-?\d{1,20}$/.test(cfg.telegram.chatId))) {
+    fail('telegram.chatId must be the numeric chat ID, in quotes: run npm run telegram:chat');
+  }
   if (!d.accountId) warn('deploy.accountId missing: ops/openbao-sync.sh needs it');
   const text = read('infra.config.json');
   if (/(eyJ[A-Za-z0-9_-]{20,}|sk-[A-Za-z0-9]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|cfast_[A-Za-z0-9]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY)/.test(text)) {
@@ -167,6 +170,7 @@ if (!has('wrangler.local.jsonc')) {
     for (const s of ['dokploy', 'cloudflare']) {
       if (cfg.events?.[s] && !bound.has(`EVENTS_${s.toUpperCase()}`)) fail(`wrangler.local.jsonc lacks EVENTS_${s.toUpperCase()}: run npm run config:render`);
     }
+    if (cfg.telegram && !(bound.has('TELEGRAM_BOT_TOKEN') && w.triggers?.crons?.length)) fail('wrangler.local.jsonc lacks TELEGRAM_BOT_TOKEN or the cron: run npm run config:render');
     if (w.alias?.['infra-config'] !== './infra.config.json') fail('alias infra-config must point to ./infra.config.json');
     if (!missing.length) ok(`wrangler.local.jsonc: Worker "${w.name}", ${bound.size} keys`);
   }

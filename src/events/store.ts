@@ -1,4 +1,6 @@
 // Formato único dos eventos, venham de onde vierem, e a gravação no D1.
+import { enqueueAlert } from '../alerts';
+
 export interface InfraEvent {
   fonte: 'dokploy' | 'cloudflare';
   projeto: string | null;
@@ -50,7 +52,7 @@ export async function saveEvent(db: D1Database, ev: InfraEvent): Promise<boolean
   const now = new Date().toISOString();
   const fingerprint = await sha256([ev.fonte, ...ev.identidade]);
   const dedupeKey = await sha256([fingerprint, ev.estado, ev.ocorridoEm ?? crypto.randomUUID(), ev.titulo, ev.texto]);
-  const { meta } = await db
+  const insert = db
     .prepare(
       `INSERT INTO events (recebido_em, ocorrido_em, fonte, projeto, tipo, estado, gravidade, alvo, fingerprint, titulo, texto, link, dedupe_key)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (dedupe_key) DO NOTHING`,
@@ -58,7 +60,7 @@ export async function saveEvent(db: D1Database, ev: InfraEvent): Promise<boolean
     .bind(
       now, ev.ocorridoEm ?? now, ev.fonte, ev.projeto, ev.tipo, ev.estado, ev.gravidade, ev.alvo, fingerprint,
       clip(ev.titulo, 200), clip(ev.texto, 500), ev.link, dedupeKey,
-    )
-    .run();
-  return meta.changes > 0;
+    );
+  const [saved] = await db.batch([insert, ...enqueueAlert(db, dedupeKey)]);
+  return (saved?.meta.changes ?? 0) > 0;
 }

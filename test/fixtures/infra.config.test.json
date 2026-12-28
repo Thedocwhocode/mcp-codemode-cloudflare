@@ -5,6 +5,7 @@
     "hostinger": { "baseUrl": "https://developers.hostinger.com" }
   },
   "events": { "dokploy": true, "cloudflare": true },
+  "telegram": { "chatId": "4242" },
   "services": { "webhook.access": ["events:dokploy"], "n8n.access": ["api:read"] },
   "projects": {
     "dokploy:exemplo": { "keyBinding": "KEY_EXEMPLO", "mode": "readwrite", "description": "Projeto de exemplo" },
