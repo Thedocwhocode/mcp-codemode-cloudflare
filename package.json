@@ -17,6 +17,7 @@
     "spec:build": "node scripts/build-spec.mjs",
     "config:migrate": "node scripts/migrate-config.mjs",
     "config:render": "node scripts/render-wrangler.mjs",
+    "telegram:chat": "node scripts/telegram-chat.mjs",
     "dev": "node scripts/render-wrangler.mjs && wrangler dev --remote -c wrangler.local.jsonc"
   },
   "keywords": [],

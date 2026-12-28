@@ -95,6 +95,30 @@ Tudo começa desligado (rota desligada responde 404).
 O evento se liga ao projeto pelo nome no Dokploy (`MedGap` → `dokploy:medgap`). Se o nome for outro, informe
 `"dokployProject": "Nome no Dokploy"` no projeto.
 
+### Avisos no Telegram
+
+O bot só **envia**: não lê mensagens, não recebe comandos e não aprova nada.
+
+| Evento | Vira mensagem? |
+|---|---|
+| Dokploy: build ou backup falhou | sim, na primeira falha; se continuar falhando, um lembrete a cada 6 h, no mínimo |
+| Dokploy: voltou a funcionar depois de falhar | sim |
+| Dokploy: reiniciou, ou botão de teste | sim |
+| Dokploy: sucesso de rotina, limpeza do Docker | não (fica no histórico) |
+| Cloudflare: qualquer alerta ligado ao webhook | sim |
+
+1. No Telegram, crie o bot com o **@BotFather** (`/newbot`), abra a conversa com ele e mande "oi".
+2. `npm run telegram:chat`: pede o token (sem mostrar), acha a sua conversa, pede confirmação e grava
+   `"telegram": { "chatId": "…" }` no `infra.config.json`.
+3. Só então guarde o token no segredo `telegram_bot_token`, como as outras keys (passo 3 da instalação): o
+   `openbao-sync.sh` só copia esse segredo quando `telegram` está na configuração.
+4. `npm run deploy` e use o botão de teste do Dokploy.
+
+O aviso entra no banco junto com o evento. Se o Telegram falhar, um cron tenta de novo a cada 5 minutos ou mais, por até
+24 h; a falha fica nos Workers Logs. A mensagem passa pelos servidores do Telegram com nome do projeto, alvo, texto e link,
+nunca com o log do build. Se você trocar o `chatId`,
+os avisos ainda pendentes vão para a conversa nova. Para desligar, tire `telegram` da configuração e publique.
+
 ## Por que não um MCP comum
 
 | | MCP comum (local, stdio) | infra-cm |
@@ -295,11 +319,12 @@ npm run skills:pack    # dist/skills/<nome>.zip (precisa do comando zip)
 | `src/core/request.ts` | a sequência de checagens de cada chamada |
 | `src/mcp/` | servidor MCP (4 tools) e o código do sandbox |
 | `src/events/` | webhooks do Dokploy e da Cloudflare: prova de origem, formato único, gravação |
+| `src/alerts.ts` | avisos no Telegram: o que vira mensagem, fila, envio e reenvio |
 | `src/history.ts`, `src/api.ts`, `src/audit.ts` | consulta do histórico, API REST só de leitura e auditoria |
 | `migrations/` | tabelas do D1 |
 | `src/upstream/client.ts` | chamada à API, limites, redação, moldura de texto não confiável |
 | `spec/` | spec unificado, versões das fontes (`sources.json`) e o spec do Dokploy embutido |
-| `scripts/` | `spec-pull`, `build-spec`, `classify` + `policy-rules`, `migrate-config`, `render-wrangler`, `deploy`, `smoke`, `skills` |
+| `scripts/` | `spec-pull`, `build-spec`, `classify` + `policy-rules`, `migrate-config`, `render-wrangler`, `deploy`, `telegram-chat`, `smoke`, `skills` |
 | `ops/` | sincronização OpenBao → Secrets Store e a unit/timer systemd |
 | `skills/` | skills de agente: uso e implantação |
 
@@ -312,6 +337,7 @@ npm run skills:pack    # dist/skills/<nome>.zip (precisa do comando zip)
 - Leituras de listas (por exemplo, todas as zonas da conta) não têm escopo: devolvem o que o token enxerga. Use
   tokens limitados às zonas do projeto.
 - Eventos e auditoria ainda não têm limpeza automática (entra com a coleta periódica).
+- Os avisos dependem do infra-cm no ar: se o Worker cair, nada avisa. Mantenha também o e-mail nos alertas da Cloudflare.
 - O Dokploy não reenvia webhook: se o Worker estiver fora na hora, aquele evento se perde.
 - Status como `done` vem da API e não garante que o serviço está no ar.
 

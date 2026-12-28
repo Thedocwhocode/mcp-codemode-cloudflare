@@ -47,10 +47,11 @@ if (usesVpc && !d.dokployVpcServiceId) {
 }
 
 const template = parseJsonc(readFileSync('wrangler.jsonc', 'utf8'));
-// Segredos dos webhooks: só os ligados em "events" (um binding para segredo inexistente faz o deploy falhar).
+// Segredos dos webhooks e do bot: só os ligados (um binding para segredo inexistente faz o deploy falhar).
 const eventSecrets = ['dokploy', 'cloudflare']
   .filter((s) => parsed.data.events[s])
   .map((s) => ({ binding: `EVENTS_${s.toUpperCase()}`, store_id: d.secretsStoreId, secret_name: `events_${s}` }));
+if (parsed.data.telegram) eventSecrets.push({ binding: 'TELEGRAM_BOT_TOKEN', store_id: d.secretsStoreId, secret_name: 'telegram_bot_token' });
 const out = {
   ...template,
   $schema: 'node_modules/wrangler/config-schema.json',
@@ -58,6 +59,8 @@ const out = {
   alias: { 'infra-config': './infra.config.json' },
   routes: [{ pattern: d.route, custom_domain: true }],
   vars: { ...template.vars, ACCESS_TEAM_DOMAIN: d.accessTeamDomain, ACCESS_AUD: d.accessAud },
+  // Reenvio dos avisos. Lista vazia também apaga o cron de um deploy anterior.
+  triggers: { crons: parsed.data.telegram ? ['*/5 * * * *'] : [] },
   d1_databases: template.d1_databases.map((db) => ({ ...db, database_id: d.d1DatabaseId })),
   secrets_store_secrets: [
     ...Object.values(cfg.projects ?? {}).map((p) => ({

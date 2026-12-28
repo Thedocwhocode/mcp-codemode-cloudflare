@@ -1,4 +1,6 @@
 // Formato único dos eventos, venham de onde vierem, e a gravação no D1.
+import { enqueueAlert } from '../alerts';
+
 export interface InfraEvent {
   fonte: 'dokploy' | 'cloudflare';
   projeto: string | null;
@@ -19,11 +21,12 @@ export interface InfraEvent {
 
 export const clip = (v: string | undefined | null, max: number): string => (v ?? '').slice(0, max);
 
-/** Só http(s): o link vai aparecer em telas e mensagens. */
+/** Só http(s), na forma normalizada (sem quebra de linha nem caractere invisível): o link vai aparecer em telas e mensagens. */
 export function safeLink(v: string | undefined): string | null {
-  if (!v || v.length > 500) return null;
+  if (!v) return null;
   try {
-    return /^https?:$/.test(new URL(v).protocol) ? v : null;
+    const { protocol, href } = new URL(v);
+    return /^https?:$/.test(protocol) && href.length <= 500 ? href : null;
   } catch {
     return null;
   }
@@ -50,7 +53,7 @@ export async function saveEvent(db: D1Database, ev: InfraEvent): Promise<boolean
   const now = new Date().toISOString();
   const fingerprint = await sha256([ev.fonte, ...ev.identidade]);
   const dedupeKey = await sha256([fingerprint, ev.estado, ev.ocorridoEm ?? crypto.randomUUID(), ev.titulo, ev.texto]);
-  const { meta } = await db
+  const insert = db
     .prepare(
       `INSERT INTO events (recebido_em, ocorrido_em, fonte, projeto, tipo, estado, gravidade, alvo, fingerprint, titulo, texto, link, dedupe_key)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (dedupe_key) DO NOTHING`,
@@ -58,7 +61,7 @@ export async function saveEvent(db: D1Database, ev: InfraEvent): Promise<boolean
     .bind(
       now, ev.ocorridoEm ?? now, ev.fonte, ev.projeto, ev.tipo, ev.estado, ev.gravidade, ev.alvo, fingerprint,
       clip(ev.titulo, 200), clip(ev.texto, 500), ev.link, dedupeKey,
-    )
-    .run();
-  return meta.changes > 0;
+    );
+  const [saved] = await db.batch([insert, ...enqueueAlert(db, dedupeKey)]);
+  return (saved?.meta.changes ?? 0) > 0;
 }

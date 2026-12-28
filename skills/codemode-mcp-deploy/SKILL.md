@@ -117,6 +117,15 @@ Off by default. They record builds, backups and Cloudflare alerts, which the age
 5. Render, check, and deploy with the user's yes.
 6. The user fills in the Dokploy Custom notification (`/events/dokploy`; headers `CF-Access-Client-Id`, `CF-Access-Client-Secret`, `X-Infra-Secret`) and the Cloudflare webhook destination (`/events/cloudflare` plus its secret), then presses the test buttons. Never ask to see those values.
 
+### Telegram alerts (needs the webhooks)
+
+Outbound only: the bot reads no messages and approves nothing. Failures, recoveries and every Cloudflare alert become a message; routine successes do not.
+
+1. The user creates a bot with **@BotFather**, and sends it any message. Never ask to see the token.
+2. The user runs `npm run telegram:chat` in their own terminal: it asks for the token without echo and writes `telegram.chatId` to `infra.config.json`.
+3. Only then the user stores the token as the secret `telegram_bot_token`: `openbao-sync.sh` copies it only when `telegram` is in the config.
+4. Render, check, and deploy with the user's yes. Then the Dokploy test button should produce a message. If not, look in Workers Logs for `"falha":"telegram"`: status 401 is a wrong token, 403 a blocked bot, 400 a wrong chat ID.
+
 If the companion skill **codemode-mcp** is installed, the agent follows search → execute → execute_write → approve by itself.
 
 ## Costs to mention
