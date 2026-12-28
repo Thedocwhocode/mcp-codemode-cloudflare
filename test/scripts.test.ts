@@ -43,6 +43,11 @@ describe('esquema da configuração', () => {
   it('keyBinding não pode tomar o lugar de um binding do Worker', () => {
     for (const b of ['DB', 'EVENTS_CLOUDFLARE', 'ACCESS_AUD', 'TELEGRAM_BOT_TOKEN']) expect(configSchema.safeParse(project(b)).success).toBe(false);
   });
+  it('secretName não pode ser um segredo do próprio infra-cm', () => {
+    const cfg = (secretName: string) => ({ providers: { cf: {} }, projects: { 'cf:a': { keyBinding: 'KEY_A', secretName, mode: 'readonly' } } });
+    expect(configSchema.safeParse(cfg('telegram')).success).toBe(true);
+    for (const s of ['telegram_bot_token', 'events_dokploy', 'cf_secrets_store_write']) expect(configSchema.safeParse(cfg(s)).success).toBe(false);
+  });
   it('permissão desconhecida e alias "infra:" são recusados', () => {
     expect(configSchema.safeParse({ ...project('KEY_APP'), services: { 'x.access': ['approve'] } }).success).toBe(false);
     expect(configSchema.safeParse({ ...project('KEY_APP'), projects: { 'infra:x': { keyBinding: 'KEY_A', mode: 'readonly' } } }).success).toBe(false);

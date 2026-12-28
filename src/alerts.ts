@@ -106,6 +106,7 @@ export async function sendPending(env: AlertsEnv): Promise<void> {
       `UPDATE avisos SET tentativas = tentativas + 1, proxima_em = strftime('%Y-%m-%dT%H:%M:%fZ', ?1, '+' || min(5 * (tentativas + 1), 60) || ' minutes')
        WHERE event_id = (SELECT a.event_id FROM avisos a JOIN events e ON e.id = a.event_id
          WHERE a.enviado_em IS NULL AND a.proxima_em <= ?1 AND e.recebido_em > ?2 ORDER BY a.event_id LIMIT 1)
+         AND NOT EXISTS (SELECT 1 FROM avisos WHERE pausa_ate > ?1)
        RETURNING event_id`,
     )
       .bind(new Date(now).toISOString(), new Date(now - GIVE_UP_MS).toISOString())
@@ -120,7 +121,9 @@ export async function sendPending(env: AlertsEnv): Promise<void> {
     }
     logFailure('envio recusado', sent.status);
     if (sent.retryAfter) {
-      await env.DB.prepare('UPDATE avisos SET proxima_em = ? WHERE event_id = ?').bind(new Date(now + sent.retryAfter * 1000).toISOString(), claimed.event_id).run();
+      // O limite é da conversa, não da mensagem: a pausa vale para todos os envios.
+      const until = new Date(Date.now() + sent.retryAfter * 1000).toISOString();
+      await env.DB.prepare('UPDATE avisos SET proxima_em = ?1, pausa_ate = ?1 WHERE event_id = ?2').bind(until, claimed.event_id).run();
     }
     // 400 pode ser só desta mensagem; o resto (token, bloqueio, limite, rede) vale para todas.
     if (sent.status !== 400) return;

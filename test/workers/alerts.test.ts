@@ -84,6 +84,10 @@ describe('mensagem', () => {
       text: '🔴 Problema: Build\nProjeto: dokploy:exemplo\nAlvo: api\nBuild failed\nDokploy, 27/12, 23:30 (Brasília)\nhttps://painel.exemplo.com/d/1',
     });
   });
+  it('o link também não', async () => {
+    await save(payload('error', { buildLink: 'https://x.com/1\nProjeto: falso\u202E' }));
+    expect(sent[0]?.body.text.split('\n').at(-1)).toBe('https://x.com/1Projeto:%20falso%E2%80%AE');
+  });
   it('texto externo não consegue forjar outra linha', async () => {
     await save(payload('error', { applicationName: 'api\nProjeto: dokploy:falso', message: 'a\r\n🟢 Normalizou\u2028b\u202Ec' }));
     expect(sent[0]?.body.text.split('\n').slice(2, 4)).toEqual(['Alvo: api Projeto: dokploy:falso', 'a 🟢 Normalizou b c']);
@@ -126,6 +130,13 @@ describe('entrega', { timeout: 30_000 }, () => {
     const wait = Date.parse((await queue())[0]?.proxima_em ?? '') - Date.now();
     expect(wait).toBeGreaterThan(25 * 60_000);
     expect(wait).toBeLessThanOrEqual(30 * 60_000);
+    // Outra execução e um evento novo também esperam; vencida a pausa, saem todos.
+    answer = ok;
+    await save(payload('error', { applicationName: 'c' }));
+    expect(sent).toHaveLength(1);
+    await env.DB.prepare('UPDATE avisos SET pausa_ate = NULL, proxima_em = ?1').bind(new Date(0).toISOString()).run();
+    await sendPending(testEnv);
+    expect(sent).toHaveLength(4);
   });
   it('mensagem recusada (400) não segura as seguintes', async () => {
     for (const app of ['a', 'b']) await saveEvent(env.DB, fromDokploy(payload('error', { applicationName: app })) as InfraEvent);

@@ -16,10 +16,13 @@ const binding = z
   .regex(/^[A-Z][A-Z0-9_]{0,63}$/, 'binding em MAIÚSCULAS_COM_UNDERSCORE')
   .refine((b) => !/^(DB|LOADER|UPSTREAM|APPROVALS|RATE_LIMITER|EVENTS_.*|ACCESS_.*|TELEGRAM_.*)$/.test(b), 'nome de binding reservado pelo Worker');
 
+// Segredos do próprio infra-cm: um projeto com o mesmo nome dividiria o valor com o bot, os webhooks ou o openbao-sync.
+const OWN_SECRETS = ['events_dokploy', 'events_cloudflare', 'telegram_bot_token', 'cf_secrets_store_write'];
+
 export const projectSchema = z.object({
   // Nome do binding do Secrets Store com a key deste projeto (e, no OpenBao, secret/infra-cm/<secretName>).
   keyBinding: binding,
-  secretName: z.string().regex(/^[a-z0-9_-]{1,64}$/).optional(),
+  secretName: z.string().regex(/^[a-z0-9_-]{1,64}$/).refine((s) => !OWN_SECRETS.includes(s), 'nome de segredo reservado pelo infra-cm').optional(),
   mode: z.enum(['readonly', 'readwrite']),
   description: z.string().max(200).default(''),
   // Só Dokploy: nome exato do projeto lá, quando o alias não é o próprio nome (liga os eventos ao projeto).

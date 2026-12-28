@@ -108,14 +108,16 @@ O bot só **envia**: não lê mensagens, não recebe comandos e não aprova nada
 | Cloudflare: qualquer alerta ligado ao webhook | sim |
 
 1. No Telegram, crie o bot com o **@BotFather** (`/newbot`), abra a conversa com ele e mande "oi".
-2. Guarde o token no segredo `telegram_bot_token`, como as outras keys (passo 3 da instalação).
-3. `npm run telegram:chat`: pede o token (sem mostrar), acha a sua conversa, pede confirmação e grava
+2. `npm run telegram:chat`: pede o token (sem mostrar), acha a sua conversa, pede confirmação e grava
    `"telegram": { "chatId": "…" }` no `infra.config.json`.
+3. Só então guarde o token no segredo `telegram_bot_token`, como as outras keys (passo 3 da instalação): o
+   `openbao-sync.sh` só copia esse segredo quando `telegram` está na configuração.
 4. `npm run deploy` e use o botão de teste do Dokploy.
 
 O aviso entra no banco junto com o evento. Se o Telegram falhar, um cron tenta de novo a cada 5 minutos ou mais, por até
 24 h; a falha fica nos Workers Logs. A mensagem passa pelos servidores do Telegram com nome do projeto, alvo, texto e link,
-nunca com o log do build. Para desligar, tire `telegram` da configuração e publique.
+nunca com o log do build. Se você trocar o `chatId`,
+os avisos ainda pendentes vão para a conversa nova. Para desligar, tire `telegram` da configuração e publique.
 
 ## Por que não um MCP comum
 

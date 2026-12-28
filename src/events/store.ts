@@ -21,11 +21,12 @@ export interface InfraEvent {
 
 export const clip = (v: string | undefined | null, max: number): string => (v ?? '').slice(0, max);
 
-/** Só http(s): o link vai aparecer em telas e mensagens. */
+/** Só http(s), na forma normalizada (sem quebra de linha nem caractere invisível): o link vai aparecer em telas e mensagens. */
 export function safeLink(v: string | undefined): string | null {
-  if (!v || v.length > 500) return null;
+  if (!v) return null;
   try {
-    return /^https?:$/.test(new URL(v).protocol) ? v : null;
+    const { protocol, href } = new URL(v);
+    return /^https?:$/.test(protocol) && href.length <= 500 ? href : null;
   } catch {
     return null;
   }

@@ -96,6 +96,7 @@ if (cfg) {
     if (!cfg.providers?.[provider]) fail(`project "${alias}": provider "${provider}" missing in providers`);
     if (!/^[A-Z][A-Z0-9_]{0,63}$/.test(p.keyBinding ?? '')) fail(`project "${alias}": keyBinding must be UPPER_SNAKE_CASE, up to 64 characters`);
     if (p.secretName !== undefined && !/^[a-z0-9_-]{1,64}$/.test(p.secretName)) fail(`project "${alias}": secretName must be a-z, 0-9, _ or -, up to 64 characters`);
+    if (['events_dokploy', 'events_cloudflare', 'telegram_bot_token', 'cf_secrets_store_write'].includes(p.secretName)) fail(`project "${alias}": secretName "${p.secretName}" is reserved by infra-cm`);
     if (!['readonly', 'readwrite'].includes(p.mode)) fail(`project "${alias}": mode must be readonly or readwrite`);
     const scopeNames = SCOPE_PARAMS[provider];
     if (scopeNames) {
